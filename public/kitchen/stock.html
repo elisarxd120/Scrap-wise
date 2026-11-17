@@ -11,7 +11,7 @@
     <main class="kitchen-main">
       <header class="page-header">
         <div><p class="eyebrow">Stock management</p><h1>Stock In / Out</h1></div>
-        <a class="help-button" href="/kitchen/guide#stock" aria-label="Stock help">?</a>
+        <button class="help-button" type="button" data-help-section="stock" aria-label="Stock help">?</button>
       </header>
       <div class="low-stock-banner hidden" data-low-stock-banner>Warning: one or more kitchen items are at or below the reorder level.</div>
       <section class="kitchen-card">
@@ -62,6 +62,7 @@
     </main>
     <div class="toast hidden" id="toast" role="status"></div>
     <script src="/kitchen/nav.js"></script>
+    <script src="/kitchen/guide.js"></script>
     <script src="/kitchen/stock.js"></script>
   </body>
 </html>

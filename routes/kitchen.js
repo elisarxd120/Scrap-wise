@@ -39,10 +39,6 @@ router.get("/alerts", (req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "kitchen", "alerts.html"));
 });
 
-router.get("/guide", (req, res) => {
-  res.sendFile(path.join(__dirname, "..", "public", "kitchen", "guide.html"));
-});
-
 router.get("/nav.html", (req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "kitchen", "nav.html"));
 });

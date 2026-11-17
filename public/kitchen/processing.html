@@ -11,7 +11,7 @@
     <main class="kitchen-main">
       <header class="page-header">
         <div><p class="eyebrow">Waste workflow</p><h1>Processing Status</h1></div>
-        <a class="help-button" href="/kitchen/guide#processing" aria-label="Processing help">?</a>
+        <button class="help-button" type="button" data-help-section="processing" aria-label="Processing help">?</button>
       </header>
       <div class="low-stock-banner hidden" data-low-stock-banner>Warning: one or more kitchen items are at or below the reorder level.</div>
       <section class="kitchen-card">
@@ -29,6 +29,7 @@
     </main>
     <div class="toast hidden" id="toast" role="status"></div>
     <script src="/kitchen/nav.js"></script>
+    <script src="/kitchen/guide.js"></script>
     <script src="/kitchen/processing.js"></script>
   </body>
 </html>

@@ -323,6 +323,13 @@ select {
 .table-wrap {
   overflow-x: auto;
 }
+.inventory-category-group {
+  margin-top: 18px;
+}
+.inventory-category-group h3 {
+  margin: 0 0 8px;
+  color: var(--green-dark);
+}
 table {
   width: 100%;
   border-collapse: collapse;

@@ -14,7 +14,7 @@
           <p class="eyebrow">Kitchen operations</p>
           <h1>Kitchen Dashboard</h1>
         </div>
-        <a class="help-button" href="/kitchen/guide#dashboard" aria-label="Open dashboard help">?</a>
+        <button class="help-button" type="button" data-help-section="dashboard" aria-label="Open dashboard help">?</button>
       </header>
       <div class="low-stock-banner hidden" data-low-stock-banner>Warning: one or more kitchen items are at or below the reorder level.</div>
       <section class="quick-actions" aria-label="Quick actions">
@@ -44,6 +44,7 @@
     </main>
     <div class="toast hidden" id="toast" role="status"></div>
     <script src="/kitchen/nav.js"></script>
+    <script src="/kitchen/guide.js"></script>
     <script src="/kitchen/dashboard.js"></script>
   </body>
 </html>

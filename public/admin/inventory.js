@@ -10,20 +10,27 @@ async function loadInventory() {
   );
   if (!response.ok) return showToast("Unable to load inventory.", true);
   items = await response.json();
-  document.getElementById("inventory-table").innerHTML = items.length
-    ? items
-        .map((item) => {
-          const className =
-            item.status === "out"
-              ? "stock-out"
-              : item.status === "low"
-                ? "stock-low"
-                : "";
-          return `<tr class="${className}"><td><strong>${escapeHtml(item.name)}</strong></td><td>${escapeHtml(item.category)}</td><td>${escapeHtml(item.unit)}</td><td>${formatQuantity(item.quantity)}</td><td>${formatQuantity(item.reorder_level)}</td><td><span class="status ${item.status === "in stock" ? "completed" : item.status === "low" ? "warning" : "voided"}">${escapeHtml(item.status)}</span></td><td class="action-cell"><button class="button secondary" type="button" onclick="editItem(${Number(item.id)})">Edit</button> <button class="button danger" type="button" onclick="deleteItem(${Number(item.id)},'${escapeAttribute(item.name)}')">Delete</button></td></tr>`;
-        })
-        .join("")
-    : '<tr><td colspan="7" class="empty">No inventory items found.</td></tr>';
+  renderInventory();
   updateItemOptions();
+}
+function renderInventory() {
+  const container = document.getElementById("inventory-tables");
+  if (document.getElementById("inventory-view").value !== "category" || !items.length) {
+    container.innerHTML = inventoryTable(items);
+    return;
+  }
+  const categories = [...new Set(items.map(item => String(item.category || "Uncategorized")))].sort((a, b) => a.localeCompare(b));
+  container.innerHTML = categories.map(category => {
+    const categoryItems = items.filter(item => String(item.category || "Uncategorized") === category);
+    return `<section class="inventory-category-group"><h3>${escapeHtml(category)}</h3>${inventoryTable(categoryItems)}</section>`;
+  }).join("");
+}
+function inventoryTable(rows) {
+  const body = rows.length ? rows.map(item => {
+    const className = item.status === "out" ? "stock-out" : item.status === "low" ? "stock-low" : "";
+    return `<tr class="${className}"><td>${escapeHtml(item.category || "Uncategorized")}</td><td><strong>${escapeHtml(item.name)}</strong></td><td>${escapeHtml(item.unit)}</td><td>${formatQuantity(item.quantity)}</td><td>${formatQuantity(item.reorder_level)}</td><td><span class="status ${item.status === "in stock" ? "completed" : item.status === "low" ? "warning" : "voided"}">${escapeHtml(item.status)}</span></td><td class="action-cell"><button class="button secondary" type="button" onclick="editItem(${Number(item.id)})">Edit</button> <button class="button danger" type="button" onclick="deleteItem(${Number(item.id)},'${escapeAttribute(item.name)}')">Delete</button></td></tr>`;
+  }).join("") : '<tr><td colspan="7" class="empty">No inventory items found.</td></tr>';
+  return `<div class="table-wrap"><table><thead><tr><th>Category</th><th>Item</th><th>Unit</th><th>Quantity</th><th>Reorder Level</th><th>Status</th><th>Actions</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function updateItemOptions() {
   const options = items
@@ -216,6 +223,7 @@ document
     ),
   );
 document.getElementById("item-search").addEventListener("input", loadInventory);
+document.getElementById("inventory-view").addEventListener("change", renderInventory);
 document
   .getElementById("movement-item-filter")
   .addEventListener("change", loadMovements);

@@ -61,7 +61,15 @@ button, input, select, textarea { font: inherit; }
 .kitchen-card h2 { margin-top: 0; color: var(--green-dark); }
 .alert-list { display: grid; gap: 8px; }
 .recent-alert { padding: 12px; border-radius: 8px; border-left: 4px solid var(--orange); background: #fffaf3; }
-.help-button { position: fixed; z-index: 25; right: 24px; bottom: 24px; width: 52px; height: 52px; display: grid; place-items: center; border: 0; border-radius: 50%; color: white; background: var(--green); font-size: 24px; font-weight: 800; text-decoration: none; box-shadow: 0 8px 20px rgba(18,75,50,.2); }
+.help-button { position: fixed; z-index: 25; right: 24px; bottom: 24px; width: 52px; height: 52px; display: grid; place-items: center; border: 0; border-radius: 50%; color: white; background: var(--green); font: inherit; font-size: 24px; font-weight: 800; cursor: pointer; box-shadow: 0 8px 20px rgba(18,75,50,.2); }
+.help-dialog { width: min(560px, calc(100vw - 32px)); max-height: min(80vh, 640px); padding: 0; border: 1px solid var(--border); border-radius: 14px; color: var(--text); box-shadow: 0 20px 60px rgba(18,75,50,.25); }
+.help-dialog::backdrop { background: rgba(15,35,24,.5); }
+.help-dialog-card { padding: 20px; }
+.help-dialog-card header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.help-dialog-card h2 { margin: 0; color: var(--green-dark); }
+.help-dialog-close { width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--green-soft); color: var(--green-dark); font-size: 24px; cursor: pointer; }
+.help-dialog-content { max-height: calc(80vh - 100px); overflow-y: auto; line-height: 1.65; }
+.help-dialog-content p:last-child, .help-dialog-content ol:last-child { margin-bottom: 0; }
 .toast { position: fixed; z-index: 50; right: 24px; bottom: 24px; width: min(380px, calc(100vw - 48px)); padding: 16px; border-radius: 10px; color: white; background: var(--green-dark); font-weight: 800; box-shadow: 0 12px 30px rgba(18,75,50,.2); }
 .kitchen-card .toolbar { display: grid; grid-template-columns: minmax(180px, 1fr) 180px 180px; gap: 10px; align-items: end; margin-bottom: 14px; }
 .field label, .toolbar label { display: block; margin-bottom: 7px; font-weight: 800; }
@@ -93,9 +101,8 @@ tr.low-highlight td { background: #fffaf2; }
 .alert-page-item.unread { border-left: 4px solid var(--green); background: #f7fbf8; }
 .alert-page-item p { margin: 10px 0 5px; }
 .read-label { color: var(--muted); font-weight: 700; }
-.guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; scroll-margin-top: 20px; }
-.guide-grid article { scroll-margin-top: 20px; }
-.guide-grid p, .guide-grid li { line-height: 1.65; }
+.inventory-category-group { margin-top: 18px; }
+.inventory-category-group h3 { margin: 0 0 8px; color: var(--green-dark); }
 td select, td input { width: 100%; min-width: 90px; min-height: 40px; padding: 7px; border: 1px solid var(--border); border-radius: 7px; }
 @media (max-width: 900px) {
   .summary-grid { grid-template-columns: repeat(2, 1fr); }
@@ -115,6 +122,5 @@ td select, td input { width: 100%; min-width: 90px; min-height: 40px; padding: 7
   .summary-grid, .content-grid { grid-template-columns: 1fr; }
   .kitchen-card .toolbar, .form-grid { grid-template-columns: 1fr; }
   .movement-toggle { grid-column: auto; }
-  .guide-grid { grid-template-columns: 1fr; }
   .alert-page-item { align-items: flex-start; flex-direction: column; }
 }

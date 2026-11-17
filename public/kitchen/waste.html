@@ -14,12 +14,7 @@
           <p class="eyebrow">Waste collection</p>
           <h1>Waste Loading</h1>
         </div>
-        <a
-          class="help-button"
-          href="/kitchen/guide#waste"
-          aria-label="Waste loading help"
-          >?</a
-        >
+        <button class="help-button" type="button" data-help-section="waste" aria-label="Waste loading help">?</button>
       </header>
       <div class="low-stock-banner hidden" data-low-stock-banner>
         Warning: one or more kitchen items are at or below the reorder level.
@@ -77,6 +72,7 @@
     </main>
     <div class="toast hidden" id="toast" role="status"></div>
     <script src="/kitchen/nav.js"></script>
+    <script src="/kitchen/guide.js"></script>
     <script src="/kitchen/waste.js"></script>
   </body>
 </html>
