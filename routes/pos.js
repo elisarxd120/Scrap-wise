@@ -105,6 +105,21 @@ router.put("/api/menu/:id", (req, res) => {
   res.json({ success: true });
 });
 
+router.delete("/api/menu/:id", (req, res) => {
+  const menuItem = db
+    .prepare("SELECT id FROM menu_items WHERE id=?")
+    .get(req.params.id);
+  if (!menuItem) return res.status(404).json({ error: "Menu item not found." });
+
+  const removeMenuItem = db.transaction(() => {
+    db.prepare("UPDATE transaction_items SET item_id=NULL WHERE item_id=?").run(menuItem.id);
+    db.prepare("UPDATE pos_order_items SET menu_item_id=NULL WHERE menu_item_id=?").run(menuItem.id);
+    db.prepare("DELETE FROM menu_items WHERE id=?").run(menuItem.id);
+  });
+  removeMenuItem();
+  res.json({ success: true });
+});
+
 router.get("/api/orders", (req, res) => {
   const orders = db
     .prepare(

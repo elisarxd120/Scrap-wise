@@ -44,6 +44,7 @@ The menu toolbar contains **Add Menu** and **Edit Menu** actions for POS Staff. 
 Adding a menu item requires its category, item name, and price. Editing also supports changing its category and availability. Categories are stored with menu items in the shared `menu_items` table, and the POS menu refreshes after saving.
 
 Name, category, and price validation is handled in the POS API. Duplicate names and negative prices are rejected. Existing menu items are assigned to `ULAM PA!` when the category migration runs.
+The Edit Menu form also provides Delete Item. Deleting a menu item removes it from the active menu while retaining historical order line details.
 
 ### Table number
 
@@ -67,7 +68,7 @@ The payment modal offers Cash, GCash, and PayMaya; Card is not available. Discou
 
 ### Receipt format
 
-Completed POS receipts print only the receipt area and include the Lahok logo, restaurant contact information, dine-in/take-out order details, itemized quantities and prices, calculated discount and service-charge amounts, payment method, and transaction timestamp. The receipt uses Philippine peso symbols for totals and PHP for each unit-price calculation.
+Completed POS receipts print only the receipt area and include the Lahok logo, restaurant contact information, dine-in/take-out order details, itemized quantities and prices, calculated discount and service-charge amounts, payment method, and transaction timestamp. The receipt uses Philippine peso symbols for totals and PHP for each unit-price calculation. The on-screen receipt preview scrolls within the available viewport, with its action buttons remaining visible.
 
 ```text
 LAHOK

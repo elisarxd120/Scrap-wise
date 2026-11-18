@@ -102,6 +102,7 @@ async function openMenuEditor(mode) {
     mode === "add" ? "Add Menu Item" : "Edit Menu Item";
   document.getElementById("menu-item-select-field").classList.toggle("hidden", mode !== "edit");
   document.getElementById("menu-availability-field").classList.toggle("hidden", mode !== "edit");
+  document.getElementById("delete-menu-button").classList.toggle("hidden", mode !== "edit");
   document.querySelector("#menu-edit-form button[type='submit']").textContent =
     mode === "add" ? "Add Menu Item" : "Save Menu Item";
   if (mode === "add") {
@@ -263,6 +264,19 @@ document
       document.getElementById("menu-error").textContent = error.message;
     }
   });
+document.getElementById("delete-menu-button").addEventListener("click", async () => {
+  const id = Number(document.getElementById("menu-item-select").value);
+  const item = menu.find((row) => row.id === id);
+  if (!item || !confirm(`Delete "${item.name}" from the menu?`)) return;
+  try {
+    await api(`/pos/api/menu/${id}`, { method: "DELETE" });
+    document.getElementById("menu-modal").classList.add("hidden");
+    toast("Menu item deleted.");
+    await loadMenu();
+  } catch (error) {
+    document.getElementById("menu-error").textContent = error.message;
+  }
+});
 function payload() {
   return {
     order_type: orderType,
