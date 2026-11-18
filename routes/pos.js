@@ -151,9 +151,16 @@ function validateServiceCharge(value) {
   return [0, 3].includes(percentage) ? percentage : NaN;
 }
 
-function applyPaymentAdjustments(subtotal, discountPercentage, serviceChargePercentage) {
-  const discountedSubtotal = subtotal * (1 - discountPercentage / 100);
-  return Math.round(discountedSubtotal * (1 + serviceChargePercentage / 100) * 100) / 100;
+function calculatePaymentAmounts(subtotal, discountPercentage, serviceChargePercentage) {
+  const discountAmount = Math.round(subtotal * discountPercentage) / 100;
+  const discountedSubtotal = subtotal - discountAmount;
+  const serviceChargeAmount =
+    Math.round(discountedSubtotal * serviceChargePercentage) / 100;
+  return {
+    discount_amount: discountAmount,
+    service_charge_amount: serviceChargeAmount,
+    total: Math.round((discountedSubtotal + serviceChargeAmount) * 100) / 100,
+  };
 }
 
 function validateItems(body) {
@@ -292,13 +299,14 @@ router.post("/api/checkout", (req, res) => {
     Math.round(
       validated.items.reduce((sum, item) => sum + item.subtotal, 0) * 100,
     ) / 100;
+  const amounts = calculatePaymentAmounts(total, discountPercentage, serviceChargePercentage);
   const order = {
     id: null,
     order_code: `ORD-${Date.now().toString().slice(-8)}`,
     order_type: orderType,
     table_number: orderType === "dine-in" ? String(req.body.table_number || "").trim() : "",
     subtotal: total,
-    total: applyPaymentAdjustments(total, discountPercentage, serviceChargePercentage),
+    ...amounts,
     discount_percentage: discountPercentage,
     discount_name: discountName,
     service_charge_percentage: serviceChargePercentage,
@@ -344,6 +352,8 @@ function insertTransaction(req, order, paymentMethod, items) {
     discount_percentage: order.discount_percentage ?? 0,
     discount_name: order.discount_name || "",
     service_charge_percentage: order.service_charge_percentage ?? 0,
+    discount_amount: order.discount_amount ?? 0,
+    service_charge_amount: order.service_charge_amount ?? 0,
     payment_method: paymentMethod,
     order_type: order.order_type,
     table_number: order.table_number || "",
@@ -358,6 +368,11 @@ function checkout(req, order, paymentMethod, discountPercentage, discountName, s
        FROM pos_order_items WHERE order_id=? ORDER BY id ASC`,
     )
     .all(order.id);
+  const amounts = calculatePaymentAmounts(
+    Number(order.total),
+    discountPercentage,
+    serviceChargePercentage,
+  );
   return db.transaction(() => {
     const transaction = insertTransaction(
       req,
@@ -365,7 +380,7 @@ function checkout(req, order, paymentMethod, discountPercentage, discountName, s
         ...order,
         order_code: `ORD-${order.order_code.slice(-8)}`,
         subtotal: Number(order.total),
-        total: applyPaymentAdjustments(Number(order.total), discountPercentage, serviceChargePercentage),
+        ...amounts,
         discount_percentage: discountPercentage,
         discount_name: discountName,
         service_charge_percentage: serviceChargePercentage,

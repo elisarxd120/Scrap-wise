@@ -554,8 +554,7 @@ input {
 }
 .receipt-head {
   text-align: center;
-  border-bottom: 1px dashed var(--border);
-  padding-bottom: 12px;
+  padding-bottom: 4px;
 }
 .receipt-items {
   padding: 12px 0;
@@ -651,6 +650,21 @@ input {
 .receipt-head {
   text-align: center;
 }
+.receipt-logo {
+  display: block;
+  width: 42mm;
+  max-height: 23mm;
+  object-fit: contain;
+  margin: 0 auto 2mm;
+}
+.receipt-head h1 {
+  margin: 0 0 2mm;
+  font-size: 19px;
+  letter-spacing: 2px;
+}
+.receipt-head > div {
+  margin-top: 2px;
+}
 .receipt-rule {
   border-top: 1px dashed #222;
   margin: 10px 0;
@@ -658,14 +672,21 @@ input {
 .receipt-meta {
   font-size: 13px;
   text-align: left;
+  line-height: 1.5;
+}
+.receipt-section-title,
+.receipt-order-type,
+.receipt-thanks {
+  text-align: center;
+  font-weight: 700;
 }
 .receipt-product {
+  margin: 0 0 9px;
+}
+.receipt-product-line {
   display: flex;
   justify-content: space-between;
-  gap: 10px;
-}
-.receipt-product-name strong {
-  display: block;
+  gap: 8px;
 }
 .receipt-product small {
   display: block;
@@ -680,21 +701,50 @@ input {
 .receipt-line {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
+}
+.receipt-subtotal {
+  font-weight: 700;
+}
+.receipt-grand-total {
+  font-size: 15px;
+  font-weight: 700;
+}
+.receipt-thanks {
+  margin-top: 14px;
+}
+.receipt-reference {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 11px;
 }
 @media print {
-  body > *:not(.modal) {
+  @page {
+    margin: 3mm;
+  }
+  body.printing-receipt > *:not(#receipt-modal) {
     display: none !important;
   }
-  .modal {
-    position: static !important;
+  body.printing-receipt #receipt-modal {
+    display: block !important;
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 74mm !important;
+    padding: 0 !important;
     background: white !important;
   }
-  .receipt-card {
+  body.printing-receipt .receipt-card {
+    width: 74mm !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
-    width: 80mm !important;
-    margin: 0 auto;
   }
-  .receipt-card footer {
+  body.printing-receipt #receipt-content {
+    padding: 0 !important;
+  }
+  body.printing-receipt .receipt-card footer {
     display: none !important;
   }
 }

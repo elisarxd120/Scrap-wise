@@ -37,6 +37,7 @@ app.use("/admin", express.static(path.join(__dirname, "public", "admin")));
 app.use("/api", authRoutes);
 app.use("/pos", posRoutes);
 app.use("/kitchen", kitchenRoutes);
+app.use("/assets", express.static(path.join(__dirname, "assets")));
 app.use(express.static(path.join(__dirname, "public")));
 
 // Login is the landing page. Logged-in users go straight to their dashboard.

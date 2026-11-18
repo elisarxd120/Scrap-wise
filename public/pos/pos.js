@@ -9,6 +9,8 @@ let menu = [],
   sessionUser = null;
 const money = (value) =>
   `PHP ${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const receiptMoney = (value) =>
+  `₱${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 function discountPercentage() {
   return Number(document.getElementById("discount-percentage").value || 0);
 }
@@ -16,8 +18,11 @@ function serviceChargePercentage() {
   return Number(document.getElementById("service-charge-percentage").value || 0);
 }
 function paymentTotal() {
-  const afterDiscount = total() * (1 - discountPercentage() / 100);
-  return Math.round(afterDiscount * (1 + serviceChargePercentage() / 100) * 100) / 100;
+  const discountAmount = Math.round(total() * discountPercentage()) / 100;
+  const discountedSubtotal = total() - discountAmount;
+  const serviceChargeAmount =
+    Math.round(discountedSubtotal * serviceChargePercentage()) / 100;
+  return Math.round((discountedSubtotal + serviceChargeAmount) * 100) / 100;
 }
 function selectedDiscountName() {
   const option = document.getElementById("discount-percentage").selectedOptions[0];
@@ -485,34 +490,56 @@ function showReceipt(receipt) {
   const discount = Number(receipt.discount_percentage || 0);
   const discountName = receipt.discount_name || (discount ? "Discount" : "No discount");
   const serviceCharge = Number(receipt.service_charge_percentage || 0);
+  const discountAmount = Number(receipt.discount_amount || 0);
+  const serviceChargeAmount = Number(receipt.service_charge_amount || 0);
   document.getElementById("receipt-content").innerHTML =
-    `<div class="receipt-head"><h2>Scrap-Wise</h2><div>Naic Cavite</div><div>#090909090909</div></div>
+    `<div class="receipt-head">
+      <img class="receipt-logo" src="/assets/Lahok%20Logo%20Black.png" alt="Lahok logo">
+      <h1>LAHOK</h1>
+      <strong>Lahok Restaurant</strong>
+      <div>Timalan Conception Naic Cavite</div>
+      <div>Contact/GCash No. #09156566557</div>
+      <div>Tel. No. #046 2384077</div>
+    </div>
     <div class="receipt-rule"></div>
-    <div class="receipt-meta"><strong>BILL</strong><br>Order: ${esc(orderLabel)}<br>Employee: Owner<br>POS: ${esc(employeeName)}</div>
+    <div class="receipt-section-title">BILL</div>
     <div class="receipt-rule"></div>
-    <div style="text-align:center">${esc(receipt.order_type === "dine-in" ? "Dine In" : "Take Out")}</div>
+    <div class="receipt-meta">Order: ${esc(orderLabel)}<br>Employee: Owner<br>POS: ${esc(employeeName)}</div>
+    <div class="receipt-rule"></div>
+    <div class="receipt-order-type">${esc(receipt.order_type === "dine-in" ? "Dine In" : "Take Out")}</div>
     <div class="receipt-rule"></div>
     <div class="receipt-items">${receipt.items
       .map(
         (item) =>
-          `<div class="receipt-product"><div class="receipt-product-name"><strong>${esc(item.item_name)}</strong><small>${item.quantity} x ${money(item.unit_price)}</small></div><strong>${money(item.subtotal)}</strong></div>`,
+          `<div class="receipt-product">
+            <div class="receipt-product-line"><strong>${esc(item.item_name)}</strong><strong>${receiptMoney(item.subtotal)}</strong></div>
+            <small>${item.quantity} x PHP ${Number(item.unit_price).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</small>
+          </div>`,
       )
       .join("")}</div>
     <div class="receipt-rule"></div>
     <div class="receipt-summary">
-      <div class="receipt-line"><strong>SR</strong><strong>${esc(receipt.transaction_code)}</strong></div>
+      <div class="receipt-line"><span>Discount (${esc(discountName)})</span><strong>-${receiptMoney(discountAmount)}</strong></div>
+      <div class="receipt-line receipt-subtotal"><strong>Subtotal</strong><strong>${receiptMoney(subtotal)}</strong></div>
+      <div class="receipt-line"><span>SC, ${serviceCharge.toFixed(0)}%</span><strong>${receiptMoney(serviceChargeAmount)}</strong></div>
       <div class="receipt-rule"></div>
-      <div class="receipt-line"><span>Subtotal</span><strong>${money(subtotal)}</strong></div>
-      <div class="receipt-line"><span>Discount (${esc(discountName)})</span><strong>${discount.toFixed(2)}%</strong></div>
-      <div class="receipt-line"><span>SC - Service Charge</span><strong>${serviceCharge.toFixed(2)}%</strong></div>
-      <div class="receipt-line"><strong>Total</strong><strong>${money(receipt.total)}</strong></div>
+      <div class="receipt-line receipt-grand-total"><strong>Total Payment</strong><strong>${receiptMoney(receipt.total)}</strong></div>
       <div class="receipt-line"><span>Payment</span><strong>${esc(receipt.payment_method)}</strong></div>
     </div>`;
+  document.getElementById("receipt-content").insertAdjacentHTML(
+    "beforeend",
+    `<div class="receipt-thanks">Thank you! Happy to serve you!</div>
+     <div class="receipt-reference"><strong>SR ${esc(receipt.transaction_code)}</strong><time>${esc(now.toLocaleString("en-PH"))}</time></div>`,
+  );
   document.getElementById("receipt-modal").classList.remove("hidden");
 }
 
 document.getElementById("print-receipt").addEventListener("click", () => {
+  document.body.classList.add("printing-receipt");
   window.print();
+});
+window.addEventListener("afterprint", () => {
+  document.body.classList.remove("printing-receipt");
   document.getElementById("receipt-modal").classList.add("hidden");
 });
 

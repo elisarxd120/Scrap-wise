@@ -67,34 +67,34 @@ The payment modal offers Cash, GCash, and PayMaya; Card is not available. Discou
 
 ### Receipt format
 
-Completed POS receipts now use the requested bill layout:
+Completed POS receipts print only the receipt area and include the Lahok logo, restaurant contact information, dine-in/take-out order details, itemized quantities and prices, calculated discount and service-charge amounts, payment method, and transaction timestamp. The receipt uses Philippine peso symbols for totals and PHP for each unit-price calculation.
 
 ```text
-Name of the store
-Naic Cavite
-#090909090909
+LAHOK
+Lahok Restaurant
+Timalan Conception Naic Cavite
+Contact/GCash No. #09156566557
+Tel. No. #046 2384077
 
 BILL
-
-Order: Table Number / Take Out
+Order: Table <number> / Take Out
 Employee: Owner
-POS: POS Cashier name
--------------------------------
-Dine In / Take Out
--------------------------------
-Product name                    total price
-quantity x product price
+POS: signed-in POS user
 
--------------------------------
-SR / transaction reference
--------------------------------
-Subtotal                         total price
-Discount%                        percentage
-Total                            discounted total
-Payment                          payment method
+Dine In / Take Out
+Item name                 ₱line total
+quantity x PHP unit price
+
+Discount (type)           -₱discount amount
+Subtotal                  ₱subtotal
+SC, percentage            ₱service-charge amount
+Total Payment             ₱total
+Payment                   method
+Thank you! Happy to serve you!
+SR transaction-code       timestamp
 ```
 
-The store is shown as Scrap-Wise, the sample address and phone are shown as Naic Cavite and #090909090909, Employee is shown as Owner, and the POS field uses the signed-in POS Staff member's name.
+Employee is shown as Owner, and the POS field uses the signed-in POS Staff member's name.
 
 ## Requirements implemented
 
