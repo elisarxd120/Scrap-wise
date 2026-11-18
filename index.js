@@ -5,6 +5,7 @@ const session = require("express-session");
 // Initializing the database also creates the table and sample admin account.
 require("./models/database");
 const authRoutes = require("./routes/auth");
+const attendanceRoutes = require("./routes/attendance");
 const adminRoutes = require("./routes/admin");
 const posRoutes = require("./routes/pos");
 const kitchenRoutes = require("./routes/kitchen");
@@ -35,6 +36,7 @@ app.use("/admin", express.static(path.join(__dirname, "public", "admin")));
 
 // Mount authentication API routes after session middleware is installed.
 app.use("/api", authRoutes);
+app.use("/api", attendanceRoutes);
 app.use("/pos", posRoutes);
 app.use("/kitchen", kitchenRoutes);
 app.use("/assets", express.static(path.join(__dirname, "assets")));
@@ -51,6 +53,10 @@ app.get("/register", (req, res) => {
   if (req.session.user)
     return res.redirect(dashboardForRole(req.session.user.role));
   res.sendFile(path.join(__dirname, "public", "register.html"));
+});
+
+app.get("/attendance", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "attendance.html"));
 });
 
 app.get("/change-password", (req, res) => {

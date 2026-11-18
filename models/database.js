@@ -281,43 +281,31 @@ if (!posOrderColumns.some((column) => column.name === "table_number")) {
   db.prepare("ALTER TABLE pos_orders ADD COLUMN table_number TEXT").run();
 }
 
-// Seed sample dashboard data only when each table is empty.
-// SAMPLE DATA - remove or replace with live restaurant data when deployment begins.
-if (db.prepare("SELECT COUNT(*) AS count FROM employees").get().count === 0) {
-  const insertEmployee = db.prepare(
-    `INSERT INTO employees (employee_id, full_name, position, rate, rate_type, contact_number, status, date_hired) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (migration TEXT PRIMARY KEY)");
+const sampleEmployeeCleanup = db.transaction(() => {
+  const migration = "remove-seeded-employees-v1";
+  if (
+    db
+      .prepare("SELECT migration FROM schema_migrations WHERE migration = ?")
+      .get(migration)
+  )
+    return;
+  const sampleEmployees = db.prepare(
+    `SELECT id FROM employees WHERE
+      (employee_id = 'EMP-001' AND full_name = 'Maria Santos') OR
+      (employee_id = 'EMP-002' AND full_name = 'Juan Cruz') OR
+      (employee_id = 'EMP-003' AND full_name = 'Ana Reyes')`,
+  ).all();
+  for (const employee of sampleEmployees) {
+    db.prepare("DELETE FROM attendance WHERE employee_id = ?").run(employee.id);
+    db.prepare("DELETE FROM payroll_records WHERE employee_id = ?").run(employee.id);
+    db.prepare("DELETE FROM employees WHERE id = ?").run(employee.id);
+  }
+  db.prepare("INSERT INTO schema_migrations (migration) VALUES (?)").run(
+    migration,
   );
-  insertEmployee.run(
-    "EMP-001",
-    "Maria Santos",
-    "Kitchen Lead",
-    650,
-    "daily",
-    "09171234567",
-    "active",
-    "2025-01-15",
-  );
-  insertEmployee.run(
-    "EMP-002",
-    "Juan Cruz",
-    "Cashier",
-    500,
-    "daily",
-    "09179876543",
-    "active",
-    "2025-03-01",
-  );
-  insertEmployee.run(
-    "EMP-003",
-    "Ana Reyes",
-    "Service Crew",
-    95,
-    "hourly",
-    "09175550123",
-    "active",
-    "2025-06-10",
-  );
-}
+});
+sampleEmployeeCleanup();
 
 if (
   db.prepare("SELECT COUNT(*) AS count FROM inventory_items").get().count === 0
@@ -399,26 +387,6 @@ if (db.prepare("SELECT COUNT(*) AS count FROM waste_logs").get().count === 0) {
       3 + (day % 3) * 1.4,
     );
   }
-}
-
-if (db.prepare("SELECT COUNT(*) AS count FROM attendance").get().count === 0) {
-  const employees = db
-    .prepare("SELECT id FROM employees WHERE status = ? ORDER BY id LIMIT 3")
-    .all("active");
-  const insertAttendance = db.prepare(
-    `INSERT INTO attendance (employee_id, attendance_date, time_in, time_out, status, hours_worked) VALUES (?, ?, ?, ?, ?, ?)`,
-  );
-  const today = new Date().toISOString().slice(0, 10);
-  employees.forEach((employee, index) =>
-    insertAttendance.run(
-      employee.id,
-      today,
-      index === 2 ? "09:20" : "09:00",
-      "17:00",
-      index === 2 ? "late" : "present",
-      7.7,
-    ),
-  );
 }
 
 if (db.prepare("SELECT COUNT(*) AS count FROM alerts").get().count === 0) {

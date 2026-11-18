@@ -141,6 +141,13 @@ button:focus-visible {
   margin: 22px 0 0;
   text-align: center;
 }
+.attendance-link {
+  margin-top: 34px;
+}
+.attendance-actions {
+  display: grid;
+  gap: 10px;
+}
 a {
   color: var(--green);
   font-weight: 700;

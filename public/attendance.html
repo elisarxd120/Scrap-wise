@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Employee Attendance - Scrap-Wise</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="auth-page">
+      <section class="auth-card" aria-labelledby="page-title">
+        <div class="brand-mark" aria-hidden="true">♻</div>
+        <h1 id="page-title">Employee Attendance</h1>
+        <p class="subtitle">Enter your employee ID to record your attendance.</p>
+        <form id="attendance-form">
+          <div class="field" id="employee-id-step">
+            <label for="employee-id">Employee ID</label>
+            <input id="employee-id" name="employee_id" autocomplete="off" required />
+          </div>
+          <p id="attendance-message" class="form-message" role="status"></p>
+          <div id="attendance-actions" class="attendance-actions hidden">
+            <button class="button primary full" id="time-in" type="button">
+              Time In
+            </button>
+            <button class="button secondary full" id="time-out" type="button">
+              Time Out
+            </button>
+            <button class="button secondary full" id="back" type="button">
+              Back
+            </button>
+          </div>
+        </form>
+        <p class="auth-link"><a href="/">Back to login</a></p>
+      </section>
+    </main>
+    <script src="/attendance.js"></script>
+  </body>
+</html>

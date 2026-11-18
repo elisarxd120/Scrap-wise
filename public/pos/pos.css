@@ -110,7 +110,7 @@ input {
 }
 .menu-toolbar h1 {
   margin: 0;
-  font-size: 26px;
+  font-size: 23px;
   color: var(--green-dark);
 }
 .search {
@@ -150,7 +150,7 @@ input {
 }
 .menu-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(160px, 1fr));
+  grid-template-columns: repeat(var(--menu-columns, 4), minmax(0, 1fr));
   gap: 14px;
 }
 .menu-card {
@@ -610,8 +610,53 @@ input {
 }
 .menu-toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.menu-toolbar-actions > .header-button {
+  font-size: 13px;
+}
+.menu-select-control {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.menu-select-control select {
+  height: 42px;
+  max-width: 100px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 8px;
+  background: white;
+  color: var(--text);
+  font-size: 13px;
+}
+.menu-pagination {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.menu-pagination button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: white;
+  color: var(--green-dark);
+  font-weight: 700;
+  cursor: pointer;
+}
+.menu-pagination button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .table-number-wrap {
   margin: -4px 0 12px;
@@ -768,12 +813,48 @@ input {
     display: none !important;
   }
 }
-@media (max-width: 980px) {
+@media (max-width: 1180px) {
   .pos-shell {
-    grid-template-columns: minmax(0, 1fr) 330px;
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .menu-panel {
+    padding: 18px;
+  }
+  .menu-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .menu-toolbar h1 {
+    font-size: 21px;
+  }
+  .menu-toolbar-actions > .header-button {
+    height: 38px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .menu-select-control select {
+    height: 38px;
+  }
+  .search {
+    height: 38px;
+  }
+  .search input {
+    height: 36px;
   }
   .menu-grid {
-    grid-template-columns: repeat(2, minmax(150px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .menu-card {
+    min-height: 132px;
+    padding: 12px;
+  }
+  .menu-card h3 {
+    font-size: 14px;
+  }
+  .menu-card-price {
+    font-size: 16px;
   }
 }
 @media (max-width: 720px) {
@@ -810,13 +891,16 @@ input {
     padding: 16px 12px;
   }
   .menu-toolbar {
-    align-items: center;
+    align-items: stretch;
+  }
+  .menu-toolbar-actions {
+    justify-content: flex-start;
   }
   .search {
-    width: 170px;
+    width: min(100%, 220px);
   }
   .menu-grid {
-    grid-template-columns: repeat(2, minmax(130px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .order-panel {
     position: sticky;

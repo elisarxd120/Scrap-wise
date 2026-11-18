@@ -56,6 +56,24 @@ router.get("/api/dashboard", (req, res) => {
   const orderCountForRange = db.prepare(
     "SELECT COUNT(*) AS count FROM transactions WHERE status = 'completed' AND transaction_date >= ? AND transaction_date < ?",
   );
+  const dailyLabels = [];
+  const dailyOrders = [];
+  for (let offset = 29; offset >= 0; offset--) {
+    const dayStart = new Date();
+    dayStart.setDate(dayStart.getDate() - offset);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 1);
+    dailyLabels.push(
+      dayStart.toLocaleDateString("en-PH", { month: "short", day: "numeric" }),
+    );
+    dailyOrders.push(
+      orderCountForRange.get(
+        dayStart.toISOString(),
+        dayEnd.toISOString(),
+      ).count,
+    );
+  }
   const weeklyLabels = [];
   const weeklyOrders = [];
   const currentWeek = new Date();
@@ -130,6 +148,7 @@ router.get("/api/dashboard", (req, res) => {
       stockMovementsToday,
     },
     orderTrends: {
+      daily: { labels: dailyLabels, orders: dailyOrders },
       weekly: { labels: weeklyLabels, orders: weeklyOrders },
       monthly: { labels: monthlyLabels, orders: monthlyOrders },
     },
@@ -271,12 +290,18 @@ router.get("/attendance", (req, res) => {
 router.get("/api/attendance", (req, res) => {
   const date = String(req.query.date || "").trim();
   const employeeId = String(req.query.employee_id || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    let sql = `SELECT a.id, e.id AS employee_id, COALESCE(a.attendance_date, ?) AS attendance_date, a.time_in, a.time_out, COALESCE(a.status, 'absent') AS status, COALESCE(a.hours_worked, 0) AS hours_worked, e.employee_id AS employee_code, e.full_name FROM employees e LEFT JOIN attendance a ON a.employee_id = e.id AND a.attendance_date = ? WHERE (e.status = 'active' OR a.id IS NOT NULL) AND e.date_hired <= ?`;
+    const values = [date, date, date];
+    if (employeeId && /^\d+$/.test(employeeId)) {
+      sql += " AND e.id = ?";
+      values.push(Number(employeeId));
+    }
+    sql += " ORDER BY e.full_name ASC";
+    return res.json(db.prepare(sql).all(...values));
+  }
   let sql = `SELECT a.*, e.employee_id AS employee_code, e.full_name FROM attendance a JOIN employees e ON e.id = a.employee_id WHERE 1=1`;
   const values = [];
-  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    sql += " AND a.attendance_date = ?";
-    values.push(date);
-  }
   if (employeeId && /^\d+$/.test(employeeId)) {
     sql += " AND a.employee_id = ?";
     values.push(Number(employeeId));

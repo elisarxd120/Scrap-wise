@@ -5,6 +5,10 @@ let menu = [],
   paymentMethod = "Cash",
   currentHeldId = null,
   filter = "all",
+  currentMenuPage = 0,
+  menuLayout = [4, 5].includes(Number(localStorage.getItem("pos-menu-layout")))
+    ? Number(localStorage.getItem("pos-menu-layout"))
+    : 4,
   menuEditorMode = "add",
   sessionUser = null;
 const money = (value) =>
@@ -137,14 +141,38 @@ function renderMenu() {
         (filter === "unavailable" && item.is_available === 0)) &&
       `${item.name} ${item.category}`.toLowerCase().includes(search),
   );
-  document.getElementById("menu-grid").innerHTML = rows.length
-    ? rows
+  const sort = document.getElementById("menu-sort").value;
+  if (sort === "asc" || sort === "desc") {
+    rows.sort((a, b) => {
+      const comparison = a.name.localeCompare(b.name, undefined, {
+        sensitivity: "base",
+      });
+      return sort === "asc" ? comparison : -comparison;
+    });
+  }
+  const pageSize = menuLayout * menuLayout;
+  const pageCount = Math.ceil(rows.length / pageSize);
+  currentMenuPage = Math.min(currentMenuPage, Math.max(pageCount - 1, 0));
+  const pageRows = rows.slice(
+    currentMenuPage * pageSize,
+    (currentMenuPage + 1) * pageSize,
+  );
+  const grid = document.getElementById("menu-grid");
+  grid.style.setProperty("--menu-columns", menuLayout);
+  grid.innerHTML = pageRows.length
+    ? pageRows
         .map(
           (item) =>
             `<article class="menu-card ${item.is_available ? "" : "unavailable"}" data-item-id="${item.id}"><div class="menu-card-top"><h3>${esc(item.name)}</h3><span class="status-dot"></span></div><div><small class="menu-card-category">${esc(item.category)}</small><br><span class="menu-card-price">${money(item.price)}</span><br><small>${item.is_available ? "Available" : "Unavailable"}</small></div></article>`,
         )
         .join("")
     : '<p class="loading">No menu items found.</p>';
+  const pagination = document.getElementById("menu-pagination");
+  pagination.classList.toggle("hidden", pageCount <= 1);
+  pagination.innerHTML =
+    pageCount > 1
+      ? `<button type="button" data-menu-page="${currentMenuPage - 1}" ${currentMenuPage === 0 ? "disabled" : ""}>Previous</button><span>Page ${currentMenuPage + 1} of ${pageCount}</span><button type="button" data-menu-page="${currentMenuPage + 1}" ${currentMenuPage === pageCount - 1 ? "disabled" : ""}>Next</button>`
+      : "";
 }
 function total() {
   return (
@@ -217,12 +245,33 @@ document.getElementById("category-tabs").addEventListener("click", (event) => {
   const button = event.target.closest("[data-filter]");
   if (!button) return;
   filter = button.dataset.filter;
+  currentMenuPage = 0;
   document
     .querySelectorAll("[data-filter]")
     .forEach((row) => row.classList.toggle("active", row === button));
   renderMenu();
 });
-document.getElementById("menu-search").addEventListener("input", renderMenu);
+document.getElementById("menu-search").addEventListener("input", () => {
+  currentMenuPage = 0;
+  renderMenu();
+});
+document.getElementById("menu-sort").addEventListener("change", () => {
+  currentMenuPage = 0;
+  renderMenu();
+});
+document.getElementById("menu-layout").value = String(menuLayout);
+document.getElementById("menu-layout").addEventListener("change", (event) => {
+  menuLayout = Number(event.target.value);
+  localStorage.setItem("pos-menu-layout", String(menuLayout));
+  currentMenuPage = 0;
+  renderMenu();
+});
+document.getElementById("menu-pagination").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-menu-page]");
+  if (!button || button.disabled) return;
+  currentMenuPage = Number(button.dataset.menuPage);
+  renderMenu();
+});
 document.getElementById("clear-order").addEventListener("click", () => {
   cart = [];
   currentHeldId = null;

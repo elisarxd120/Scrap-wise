@@ -37,6 +37,21 @@
             <button class="header-button" id="edit-menu-button" type="button">
               Edit Menu
             </button>
+            <label class="menu-select-control">
+              <span>Sort</span>
+              <select id="menu-sort" aria-label="Sort menu items">
+                <option value="default">Default</option>
+                <option value="asc">Name A–Z</option>
+                <option value="desc">Name Z–A</option>
+              </select>
+            </label>
+            <label class="menu-select-control">
+              <span>Grid</span>
+              <select id="menu-layout" aria-label="Menu grid layout">
+                <option value="4">4 × 4</option>
+                <option value="5">5 × 5</option>
+              </select>
+            </label>
             <label class="search"
               ><span aria-hidden="true">⌕</span
               ><input id="menu-search" type="search" placeholder="Search menu"
@@ -51,6 +66,7 @@
         <div class="menu-grid" id="menu-grid">
           <p class="loading">Loading menu...</p>
         </div>
+        <nav class="menu-pagination hidden" id="menu-pagination" aria-label="Menu pages"></nav>
       </section>
 
       <aside class="order-panel">
