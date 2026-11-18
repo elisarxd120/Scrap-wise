@@ -198,6 +198,12 @@ input {
 .menu-card small {
   color: var(--muted);
 }
+.menu-card .menu-card-category {
+  display: inline-block;
+  margin-bottom: 5px;
+  color: var(--green-dark);
+  font-weight: 700;
+}
 .order-panel {
   height: 100%;
   display: flex;
@@ -425,12 +431,15 @@ input {
   background: var(--soft);
   color: var(--green-dark);
 }
-.payment-body input {
+.payment-body input,
+.payment-body select {
   width: 100%;
   height: 46px;
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 12px;
+  background: white;
+  color: var(--text);
 }
 .payment-total {
   display: flex;
@@ -616,8 +625,18 @@ input {
   margin-bottom: 6px;
   font-weight: 700;
 }
+.menu-edit-fields .field input,
+.menu-edit-fields .field select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: white;
+  color: var(--text);
+}
 .availability-check {
-  display: flex !important;
+  display: flex;
   align-items: center;
   gap: 8px;
   font-size: 14px;

@@ -3,6 +3,22 @@ const express = require("express");
 const db = require("../models/database");
 
 const router = express.Router();
+const menuCategories = [
+  "ULAM PA!",
+  "PAMPAGANA CHICHA",
+  "WOW INIHAW!",
+  "SABAW APAW",
+  "OH MY GULAY",
+  "THIS IS IT PANSIT!",
+  "KANIN PA MORE!",
+  "SOLO MEAL, SA DOBLE GUTOM",
+  "PANGHIMAGAS TAMIS",
+  "LAHOK LOMI",
+  "SALO-SALO FEAST SET",
+  "SA MALAMIG, INUMIN",
+  "FRUIT SODA",
+  "FRUITY SMOOTHIES",
+];
 
 function requirePos(req, res, next) {
   if (!req.session.user) return res.redirect("/");
@@ -22,11 +38,15 @@ router.get("/api/menu", (req, res) => {
   res.json(
     db
       .prepare(
-        "SELECT id, name, price, is_available FROM menu_items ORDER BY name ASC",
+        "SELECT id, name, category, price, is_available FROM menu_items ORDER BY category ASC, name ASC",
       )
       .all()
       .map((item) => ({ ...item, price: Number(item.price) })),
   );
+});
+
+router.get("/api/menu/categories", (req, res) => {
+  res.json(menuCategories);
 });
 
 router.get("/api/session", (req, res) => {
@@ -36,18 +56,43 @@ router.get("/api/session", (req, res) => {
   });
 });
 
+function validateMenuItem(body) {
+  const input = body || {};
+  const name = String(input.name || "").trim();
+  const category = String(input.category || "").trim();
+  const price = Number(input.price);
+  if (!name) return { error: "Menu item name is required." };
+  if (!menuCategories.includes(category))
+    return { error: "Select a valid menu category." };
+  if (!Number.isFinite(price) || price < 0)
+    return { error: "Price must be zero or greater." };
+  return { name, category, price };
+}
+
+router.post("/api/menu", (req, res) => {
+  const { name, category, price, error } = validateMenuItem(req.body);
+  if (error) return res.status(400).json({ error });
+  const duplicate = db
+    .prepare("SELECT id FROM menu_items WHERE lower(name)=lower(?)")
+    .get(name);
+  if (duplicate)
+    return res.status(409).json({ error: "That menu item name already exists." });
+
+  const result = db
+    .prepare("INSERT INTO menu_items (name, category, price) VALUES (?, ?, ?)")
+    .run(name, category, price);
+  res.status(201).json({ success: true, id: result.lastInsertRowid });
+});
+
 router.put("/api/menu/:id", (req, res) => {
   const menuItem = db
     .prepare("SELECT * FROM menu_items WHERE id=?")
     .get(req.params.id);
   if (!menuItem) return res.status(404).json({ error: "Menu item not found." });
 
-  const name = String(req.body.name || "").trim();
-  const price = Number(req.body.price);
+  const { name, category, price, error } = validateMenuItem(req.body);
+  if (error) return res.status(400).json({ error });
   const isAvailable = req.body.is_available === true ? 1 : 0;
-  if (!name) return res.status(400).json({ error: "Menu item name is required." });
-  if (!Number.isFinite(price) || price < 0)
-    return res.status(400).json({ error: "Price must be zero or greater." });
   const duplicate = db
     .prepare("SELECT id FROM menu_items WHERE lower(name)=lower(?) AND id<>?")
     .get(name, req.params.id);
@@ -55,8 +100,8 @@ router.put("/api/menu/:id", (req, res) => {
     return res.status(409).json({ error: "That menu item name already exists." });
 
   db.prepare(
-    "UPDATE menu_items SET name=?, price=?, is_available=? WHERE id=?",
-  ).run(name, price, isAvailable, req.params.id);
+    "UPDATE menu_items SET name=?, category=?, price=?, is_available=? WHERE id=?",
+  ).run(name, category, price, isAvailable, req.params.id);
   res.json({ success: true });
 });
 
@@ -98,13 +143,17 @@ router.get("/api/summary", (req, res) => {
 
 function validateDiscount(value) {
   const percentage = Number(value ?? 0);
-  if (!Number.isFinite(percentage) || percentage < 0 || percentage > 100)
-    return NaN;
-  return Math.round(percentage * 100) / 100;
+  return [0, 5].includes(percentage) ? percentage : NaN;
 }
 
-function applyDiscount(subtotal, percentage) {
-  return Math.round(subtotal * (1 - percentage / 100) * 100) / 100;
+function validateServiceCharge(value) {
+  const percentage = Number(value ?? 0);
+  return [0, 3].includes(percentage) ? percentage : NaN;
+}
+
+function applyPaymentAdjustments(subtotal, discountPercentage, serviceChargePercentage) {
+  const discountedSubtotal = subtotal * (1 - discountPercentage / 100);
+  return Math.round(discountedSubtotal * (1 + serviceChargePercentage / 100) * 100) / 100;
 }
 
 function validateItems(body) {
@@ -193,9 +242,16 @@ router.post("/api/orders/:id/cancel", (req, res) => {
 router.post("/api/orders/:id/checkout", (req, res) => {
   const paymentMethod = String(req.body.payment_method || "").trim();
   const discountPercentage = validateDiscount(req.body.discount_percentage);
+  const serviceChargePercentage = validateServiceCharge(req.body.service_charge_percentage);
+  const discountName = String(req.body.discount_name || "").trim();
   if (!Number.isFinite(discountPercentage))
-    return res.status(400).json({ error: "Discount must be between 0 and 100." });
-  const allowed = ["Cash", "Card", "GCash", "PayMaya"];
+    return res.status(400).json({ error: "Select a valid discount option." });
+  if (!Number.isFinite(serviceChargePercentage))
+    return res.status(400).json({ error: "Select a valid service charge option." });
+  if ((discountPercentage === 0 && discountName) ||
+      (discountPercentage === 5 && !["Birthday", "PWD", "Senior"].includes(discountName)))
+    return res.status(400).json({ error: "Select a valid discount option." });
+  const allowed = ["Cash", "GCash", "PayMaya"];
   if (!allowed.includes(paymentMethod))
     return res.status(400).json({ error: "Select a valid payment method." });
   const order = db
@@ -204,16 +260,23 @@ router.post("/api/orders/:id/checkout", (req, res) => {
   if (!order) return res.status(404).json({ error: "Held order not found." });
   if (order.status !== "held")
     return res.status(409).json({ error: "This order is no longer held." });
-  const result = checkout(req, order, paymentMethod, discountPercentage);
+  const result = checkout(req, order, paymentMethod, discountPercentage, discountName, serviceChargePercentage);
   res.status(201).json(result);
 });
 
 router.post("/api/checkout", (req, res) => {
   const paymentMethod = String(req.body.payment_method || "").trim();
   const discountPercentage = validateDiscount(req.body.discount_percentage);
+  const serviceChargePercentage = validateServiceCharge(req.body.service_charge_percentage);
+  const discountName = String(req.body.discount_name || "").trim();
   if (!Number.isFinite(discountPercentage))
-    return res.status(400).json({ error: "Discount must be between 0 and 100." });
-  const allowed = ["Cash", "Card", "GCash", "PayMaya"];
+    return res.status(400).json({ error: "Select a valid discount option." });
+  if (!Number.isFinite(serviceChargePercentage))
+    return res.status(400).json({ error: "Select a valid service charge option." });
+  if ((discountPercentage === 0 && discountName) ||
+      (discountPercentage === 5 && !["Birthday", "PWD", "Senior"].includes(discountName)))
+    return res.status(400).json({ error: "Select a valid discount option." });
+  const allowed = ["Cash", "GCash", "PayMaya"];
   if (!allowed.includes(paymentMethod))
     return res.status(400).json({ error: "Select a valid payment method." });
   const orderType = String(req.body.order_type || "");
@@ -235,8 +298,10 @@ router.post("/api/checkout", (req, res) => {
     order_type: orderType,
     table_number: orderType === "dine-in" ? String(req.body.table_number || "").trim() : "",
     subtotal: total,
-    total: applyDiscount(total, discountPercentage),
+    total: applyPaymentAdjustments(total, discountPercentage, serviceChargePercentage),
     discount_percentage: discountPercentage,
+    discount_name: discountName,
+    service_charge_percentage: serviceChargePercentage,
   };
   const result = db.transaction(() => {
     const transaction = insertTransaction(req, order, paymentMethod, validated.items);
@@ -277,6 +342,8 @@ function insertTransaction(req, order, paymentMethod, items) {
     subtotal: order.subtotal ?? order.total,
     total: order.total,
     discount_percentage: order.discount_percentage ?? 0,
+    discount_name: order.discount_name || "",
+    service_charge_percentage: order.service_charge_percentage ?? 0,
     payment_method: paymentMethod,
     order_type: order.order_type,
     table_number: order.table_number || "",
@@ -284,7 +351,7 @@ function insertTransaction(req, order, paymentMethod, items) {
   };
 }
 
-function checkout(req, order, paymentMethod, discountPercentage) {
+function checkout(req, order, paymentMethod, discountPercentage, discountName, serviceChargePercentage) {
   const items = db
     .prepare(
       `SELECT menu_item_id, item_name, quantity, unit_price, subtotal
@@ -298,8 +365,10 @@ function checkout(req, order, paymentMethod, discountPercentage) {
         ...order,
         order_code: `ORD-${order.order_code.slice(-8)}`,
         subtotal: Number(order.total),
-        total: applyDiscount(Number(order.total), discountPercentage),
+        total: applyPaymentAdjustments(Number(order.total), discountPercentage, serviceChargePercentage),
         discount_percentage: discountPercentage,
+        discount_name: discountName,
+        service_charge_percentage: serviceChargePercentage,
       },
       paymentMethod,
       items,

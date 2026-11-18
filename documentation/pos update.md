@@ -22,17 +22,28 @@ No new npm package is required.
 
 The POS landing page now includes the following refinements:
 
-### Menu editing button
+### Menu management
 
-The menu toolbar contains an **Edit Menu** button for POS Staff. It opens a menu-item editor where POS Staff can change:
+The menu toolbar contains **Add Menu** and **Edit Menu** actions for POS Staff. Both use the predefined menu category list:
 
-- Menu item name.
-- Menu item price.
-- Item availability.
+- ULAM PA!
+- PAMPAGANA CHICHA
+- WOW INIHAW!
+- SABAW APAW
+- OH MY GULAY
+- THIS IS IT PANSIT!
+- KANIN PA MORE!
+- SOLO MEAL, SA DOBLE GUTOM
+- PANGHIMAGAS TAMIS
+- LAHOK LOMI
+- SALO-SALO FEAST SET
+- SA MALAMIG, INUMIN
+- FRUIT SODA
+- FRUITY SMOOTHIES
 
-The save operation updates the shared `menu_items` table. The POS menu and availability filters refresh immediately after saving.
+Adding a menu item requires its category, item name, and price. Editing also supports changing its category and availability. Categories are stored with menu items in the shared `menu_items` table, and the POS menu refreshes after saving.
 
-Name and price validation is handled in the POS API. Duplicate names and negative prices are rejected.
+Name, category, and price validation is handled in the POS API. Duplicate names and negative prices are rejected. Existing menu items are assigned to `ULAM PA!` when the category migration runs.
 
 ### Table number
 
@@ -43,14 +54,16 @@ Dine-in orders now include a table-number input beside the order type controls.
 - Table numbers are stored with held `pos_orders` records.
 - Dine-in receipts display the table as `Table <number>`.
 
-### Discount
+### Payment options, discount, and service charge
 
-The payment modal includes a Discount % field.
+The payment modal offers Cash, GCash, and PayMaya; Card is not available. Discount and service charge are selected from fixed dropdowns.
 
-- Discounts accept percentages from 0 to 100.
-- The payment amount updates immediately as the discount changes.
-- Cash validation uses the discounted amount due.
-- Both direct and held-order receipts include subtotal, percentage, and discounted total.
+- Discount options are No discount (0%), Birthday (5%), PWD (5%), and Senior (5%).
+- Service charge options are SC (0%) and SC (3%).
+- The selected discount is subtracted from the subtotal, then the service charge is added to the discounted subtotal.
+- The payment amount and cash change update when either dropdown changes.
+- Cash validation uses the final amount due.
+- Direct and held-order receipts include the selected discount and service charge percentages.
 
 ### Receipt format
 
@@ -103,7 +116,7 @@ The current order is submitted with menu-item IDs and quantities. Prices and ite
 
 POS Staff can:
 
-- Record Cash, Card, GCash, or PayMaya payments.
+- Record Cash, GCash, or PayMaya payments.
 - Enter cash received and see the calculated change.
 - Prevent cash checkout when the amount received is below the order total.
 - Complete the transaction and save it to the existing `transactions` table.
@@ -249,7 +262,7 @@ Server-side validation includes:
 - An order must contain at least one item.
 - Quantities must be positive whole numbers.
 - Menu items must exist and be available.
-- Payment method must be Cash, Card, GCash, or PayMaya.
+- Payment method must be Cash, GCash, or PayMaya.
 - Held orders must belong to the signed-in POS cashier.
 - Cancelled and paid orders cannot be paid or cancelled again.
 - Cash payments must meet or exceed the transaction total.

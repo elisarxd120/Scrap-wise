@@ -96,7 +96,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS menu_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
-    price REAL NOT NULL CHECK(price >= 0)
+    price REAL NOT NULL CHECK(price >= 0),
+    category TEXT NOT NULL DEFAULT 'ULAM PA!'
   );
 
   CREATE TABLE IF NOT EXISTS inventory_items (
@@ -241,6 +242,11 @@ const menuColumns = db.prepare("PRAGMA table_info(menu_items)").all();
 if (!menuColumns.some((column) => column.name === "is_available")) {
   db.prepare(
     "ALTER TABLE menu_items ADD COLUMN is_available INTEGER NOT NULL DEFAULT 1",
+  ).run();
+}
+if (!menuColumns.some((column) => column.name === "category")) {
+  db.prepare(
+    "ALTER TABLE menu_items ADD COLUMN category TEXT NOT NULL DEFAULT 'ULAM PA!'",
   ).run();
 }
 db.exec(`

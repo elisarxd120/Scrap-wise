@@ -1,24 +1,36 @@
 let menu = [],
+  menuCategories = [],
   cart = [],
   orderType = "dine-in",
   paymentMethod = "Cash",
   currentHeldId = null,
   filter = "all",
+  menuEditorMode = "add",
   sessionUser = null;
 const money = (value) =>
   `PHP ${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 function discountPercentage() {
-  return Math.max(
-    0,
-    Math.min(
-      100,
-      Number(document.getElementById("discount-percentage").value || 0),
-    ),
-  );
+  return Number(document.getElementById("discount-percentage").value || 0);
 }
-function discountedTotal() {
-  const subtotal = total();
-  return Math.round(subtotal * (1 - discountPercentage() / 100) * 100) / 100;
+function serviceChargePercentage() {
+  return Number(document.getElementById("service-charge-percentage").value || 0);
+}
+function paymentTotal() {
+  const afterDiscount = total() * (1 - discountPercentage() / 100);
+  return Math.round(afterDiscount * (1 + serviceChargePercentage() / 100) * 100) / 100;
+}
+function selectedDiscountName() {
+  const option = document.getElementById("discount-percentage").selectedOptions[0];
+  return option.dataset.discountName || "";
+}
+function updatePaymentTotal() {
+  const due = paymentTotal();
+  document.getElementById("payment-total").textContent = money(due);
+  if (paymentMethod !== "Cash") {
+    document.getElementById("cash-amount").value = due.toFixed(2);
+  }
+  const change = Number(document.getElementById("cash-amount").value || 0) - due;
+  document.getElementById("change-total").textContent = money(Math.max(0, change));
 }
 function esc(value) {
   return String(value ?? "").replace(
@@ -54,6 +66,16 @@ async function loadMenu() {
       `<p class="loading">${esc(error.message)}</p>`;
   }
 }
+async function loadMenuCategories() {
+  try {
+    menuCategories = await api("/pos/api/menu/categories");
+    document.getElementById("menu-category").innerHTML =
+      '<option value="">Select a category</option>' +
+      menuCategories.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("");
+  } catch (error) {
+    toast(`Unable to load menu categories: ${error.message}`, true);
+  }
+}
 async function loadSession() {
   try {
     sessionUser = await api("/pos/api/session");
@@ -61,11 +83,28 @@ async function loadSession() {
     sessionUser = null;
   }
 }
-function openMenuEditor() {
+async function openMenuEditor(mode) {
+  if (!menuCategories.length) await loadMenuCategories();
+  if (!menuCategories.length) return;
+  if (mode === "edit" && !menu.length) {
+    return toast("There are no menu items to edit.", true);
+  }
+  menuEditorMode = mode;
   document.getElementById("menu-item-select").innerHTML = menu
     .map((item) => `<option value="${item.id}">${esc(item.name)}</option>`)
     .join("");
-  populateMenuEditor();
+  document.getElementById("menu-modal-title").textContent =
+    mode === "add" ? "Add Menu Item" : "Edit Menu Item";
+  document.getElementById("menu-item-select-field").classList.toggle("hidden", mode !== "edit");
+  document.getElementById("menu-availability-field").classList.toggle("hidden", mode !== "edit");
+  document.querySelector("#menu-edit-form button[type='submit']").textContent =
+    mode === "add" ? "Add Menu Item" : "Save Menu Item";
+  if (mode === "add") {
+    document.getElementById("menu-category").value = "";
+    document.getElementById("menu-name").value = "";
+    document.getElementById("menu-price").value = "";
+  }
+  if (mode === "edit") populateMenuEditor();
   document.getElementById("menu-error").textContent = "";
   document.getElementById("menu-modal").classList.remove("hidden");
 }
@@ -75,6 +114,7 @@ function populateMenuEditor() {
       row.id === Number(document.getElementById("menu-item-select").value),
   );
   if (!item) return;
+  document.getElementById("menu-category").value = item.category;
   document.getElementById("menu-name").value = item.name;
   document.getElementById("menu-price").value = Number(item.price).toFixed(2);
   document.getElementById("menu-available").checked = item.is_available === 1;
@@ -89,13 +129,13 @@ function renderMenu() {
       (filter === "all" ||
         (filter === "available" && item.is_available === 1) ||
         (filter === "unavailable" && item.is_available === 0)) &&
-      item.name.toLowerCase().includes(search),
+      `${item.name} ${item.category}`.toLowerCase().includes(search),
   );
   document.getElementById("menu-grid").innerHTML = rows.length
     ? rows
         .map(
           (item) =>
-            `<article class="menu-card ${item.is_available ? "" : "unavailable"}" data-item-id="${item.id}"><div class="menu-card-top"><h3>${esc(item.name)}</h3><span class="status-dot"></span></div><div><span class="menu-card-price">${money(item.price)}</span><br><small>${item.is_available ? "Available" : "Unavailable"}</small></div></article>`,
+            `<article class="menu-card ${item.is_available ? "" : "unavailable"}" data-item-id="${item.id}"><div class="menu-card-top"><h3>${esc(item.name)}</h3><span class="status-dot"></span></div><div><small class="menu-card-category">${esc(item.category)}</small><br><span class="menu-card-price">${money(item.price)}</span><br><small>${item.is_available ? "Available" : "Unavailable"}</small></div></article>`,
         )
         .join("")
     : '<p class="loading">No menu items found.</p>';
@@ -185,7 +225,10 @@ document.getElementById("clear-order").addEventListener("click", () => {
 });
 document
   .getElementById("edit-menu-button")
-  .addEventListener("click", openMenuEditor);
+  .addEventListener("click", () => openMenuEditor("edit"));
+document
+  .getElementById("add-menu-button")
+  .addEventListener("click", () => openMenuEditor("add"));
 document
   .getElementById("menu-item-select")
   .addEventListener("change", populateMenuEditor);
@@ -193,19 +236,23 @@ document
   .getElementById("menu-edit-form")
   .addEventListener("submit", async (event) => {
     event.preventDefault();
-    const id = Number(document.getElementById("menu-item-select").value);
     const body = {
+      category: document.getElementById("menu-category").value,
       name: document.getElementById("menu-name").value.trim(),
       price: Number(document.getElementById("menu-price").value),
-      is_available: document.getElementById("menu-available").checked,
     };
+    if (menuEditorMode === "edit") {
+      body.is_available = document.getElementById("menu-available").checked;
+    }
     try {
-      await api(`/pos/api/menu/${id}`, {
-        method: "PUT",
+      const editing = menuEditorMode === "edit";
+      const id = Number(document.getElementById("menu-item-select").value);
+      await api(editing ? `/pos/api/menu/${id}` : "/pos/api/menu", {
+        method: editing ? "PUT" : "POST",
         body: JSON.stringify(body),
       });
       document.getElementById("menu-modal").classList.add("hidden");
-      toast("Menu item updated.");
+      toast(editing ? "Menu item updated." : "Menu item added.");
       await loadMenu();
     } catch (error) {
       document.getElementById("menu-error").textContent = error.message;
@@ -341,8 +388,14 @@ document
   );
 document.getElementById("pay-order").addEventListener("click", () => {
   if (!cart.length) return toast("Add items before payment.", true);
+  paymentMethod = "Cash";
   document.getElementById("discount-percentage").value = "0";
-  document.getElementById("payment-total").textContent = money(total());
+  document.getElementById("service-charge-percentage").value = "0";
+  document.querySelectorAll("[data-method]").forEach((button) =>
+    button.classList.toggle("active", button.dataset.method === paymentMethod),
+  );
+  document.getElementById("cash-amount").disabled = false;
+  updatePaymentTotal();
   document.getElementById("cash-amount").value = "";
   document.getElementById("change-total").textContent = money(0);
   document.getElementById("payment-error").textContent = "";
@@ -360,31 +413,22 @@ document
     document.getElementById("cash-amount").disabled = paymentMethod !== "Cash";
     if (paymentMethod !== "Cash") {
       document.getElementById("cash-amount").value =
-        discountedTotal().toFixed(2);
+        paymentTotal().toFixed(2);
       document.getElementById("change-total").textContent = money(0);
     }
   });
 document.getElementById("cash-amount").addEventListener("input", (event) => {
-  const change = Number(event.target.value || 0) - discountedTotal();
+  const change = Number(event.target.value || 0) - paymentTotal();
   document.getElementById("change-total").textContent = money(
     Math.max(0, change),
   );
 });
-document.getElementById("discount-percentage").addEventListener("input", () => {
-  const due = discountedTotal();
-  document.getElementById("payment-total").textContent = money(due);
-  if (paymentMethod !== "Cash")
-    document.getElementById("cash-amount").value = due.toFixed(2);
-  const change =
-    Number(document.getElementById("cash-amount").value || 0) - due;
-  document.getElementById("change-total").textContent = money(
-    Math.max(0, change),
-  );
-});
+document.getElementById("discount-percentage").addEventListener("change", updatePaymentTotal);
+document.getElementById("service-charge-percentage").addEventListener("change", updatePaymentTotal);
 document
   .getElementById("confirm-payment")
   .addEventListener("click", async () => {
-    const due = discountedTotal();
+    const due = paymentTotal();
     if (
       paymentMethod === "Cash" &&
       Number(document.getElementById("cash-amount").value || 0) < due
@@ -401,6 +445,8 @@ document
           body: JSON.stringify({
             payment_method: paymentMethod,
             discount_percentage: discountPercentage(),
+            discount_name: selectedDiscountName(),
+            service_charge_percentage: serviceChargePercentage(),
           }),
         });
       } else {
@@ -410,6 +456,8 @@ document
             ...payload(),
             payment_method: paymentMethod,
             discount_percentage: discountPercentage(),
+            discount_name: selectedDiscountName(),
+            service_charge_percentage: serviceChargePercentage(),
           }),
         });
       }
@@ -435,6 +483,8 @@ function showReceipt(receipt) {
     receipt.subtotal ??
     receipt.items.reduce((sum, item) => sum + Number(item.subtotal), 0);
   const discount = Number(receipt.discount_percentage || 0);
+  const discountName = receipt.discount_name || (discount ? "Discount" : "No discount");
+  const serviceCharge = Number(receipt.service_charge_percentage || 0);
   document.getElementById("receipt-content").innerHTML =
     `<div class="receipt-head"><h2>Scrap-Wise</h2><div>Naic Cavite</div><div>#090909090909</div></div>
     <div class="receipt-rule"></div>
@@ -453,7 +503,8 @@ function showReceipt(receipt) {
       <div class="receipt-line"><strong>SR</strong><strong>${esc(receipt.transaction_code)}</strong></div>
       <div class="receipt-rule"></div>
       <div class="receipt-line"><span>Subtotal</span><strong>${money(subtotal)}</strong></div>
-      <div class="receipt-line"><span>Discount%</span><strong>${discount.toFixed(2)}%</strong></div>
+      <div class="receipt-line"><span>Discount (${esc(discountName)})</span><strong>${discount.toFixed(2)}%</strong></div>
+      <div class="receipt-line"><span>SC - Service Charge</span><strong>${serviceCharge.toFixed(2)}%</strong></div>
       <div class="receipt-line"><strong>Total</strong><strong>${money(receipt.total)}</strong></div>
       <div class="receipt-line"><span>Payment</span><strong>${esc(receipt.payment_method)}</strong></div>
     </div>`;
@@ -467,5 +518,6 @@ document.getElementById("print-receipt").addEventListener("click", () => {
 
 loadSession();
 loadMenu();
+loadMenuCategories();
 loadHeld();
 loadSummary();
