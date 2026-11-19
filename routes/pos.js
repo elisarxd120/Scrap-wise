@@ -21,8 +21,15 @@ const menuCategories = [
 ];
 
 function requirePos(req, res, next) {
-  if (!req.session.user) return res.redirect("/");
+  const isApiRequest = req.path.startsWith("/api/");
+  if (!req.session.user) {
+    if (isApiRequest)
+      return res.status(401).json({ error: "Your session has expired." });
+    return res.redirect("/");
+  }
   if (req.session.user.role !== "POS Staff") {
+    if (isApiRequest)
+      return res.status(403).json({ error: "POS Staff access is required." });
     return res.status(403).send("Forbidden");
   }
   next();

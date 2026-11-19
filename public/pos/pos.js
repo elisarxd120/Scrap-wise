@@ -6,6 +6,8 @@ let menu = [],
   currentHeldId = null,
   filter = "all",
   currentMenuPage = 0,
+  menuLoadError = "",
+  menuLoaded = false,
   menuLayout = [4, 5].includes(Number(localStorage.getItem("pos-menu-layout")))
     ? Number(localStorage.getItem("pos-menu-layout"))
     : 4,
@@ -62,22 +64,44 @@ async function api(url, options = {}) {
     ...options,
     headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Request failed");
+  const isJson = response.headers
+    .get("content-type")
+    ?.includes("application/json");
+  const data = isJson ? await response.json() : null;
+  if (response.status === 401 || response.redirected) {
+    window.location.assign("/");
+    throw new Error("Your session has expired. Redirecting to login.");
+  }
+  if (!response.ok)
+    throw new Error(data?.error || `Request failed (${response.status}).`);
+  if (!isJson)
+    throw new Error("The server returned an unexpected response. Please retry.");
   return data;
 }
 async function loadMenu() {
   try {
-    menu = await api("/pos/api/menu");
+    const response = await api("/pos/api/menu");
+    if (!Array.isArray(response))
+      throw new Error("The menu response was invalid. Please refresh the page.");
+    menu = response;
+    menuLoaded = true;
+    menuLoadError = "";
     renderMenu();
   } catch (error) {
-    document.getElementById("menu-grid").innerHTML =
-      `<p class="loading">${esc(error.message)}</p>`;
+    if (menuLoaded) {
+      toast(`Unable to refresh menu: ${error.message}`, true);
+    } else {
+      menuLoadError = error.message;
+      renderMenu();
+    }
   }
 }
 async function loadMenuCategories() {
   try {
-    menuCategories = await api("/pos/api/menu/categories");
+    const categories = await api("/pos/api/menu/categories");
+    if (!Array.isArray(categories))
+      throw new Error("The menu categories response was invalid.");
+    menuCategories = categories;
     document.getElementById("menu-category").innerHTML =
       '<option value="">Select a category</option>' +
       menuCategories.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("");
@@ -130,6 +154,13 @@ function populateMenuEditor() {
   document.getElementById("menu-available").checked = item.is_available === 1;
 }
 function renderMenu() {
+  const grid = document.getElementById("menu-grid");
+  const pagination = document.getElementById("menu-pagination");
+  if (menuLoadError) {
+    grid.innerHTML = `<p class="loading">${esc(menuLoadError)}</p>`;
+    pagination.classList.add("hidden");
+    return;
+  }
   const search = document
     .getElementById("menu-search")
     .value.trim()
@@ -157,7 +188,6 @@ function renderMenu() {
     currentMenuPage * pageSize,
     (currentMenuPage + 1) * pageSize,
   );
-  const grid = document.getElementById("menu-grid");
   grid.style.setProperty("--menu-columns", menuLayout);
   grid.innerHTML = pageRows.length
     ? pageRows
@@ -167,7 +197,6 @@ function renderMenu() {
         )
         .join("")
     : '<p class="loading">No menu items found.</p>';
-  const pagination = document.getElementById("menu-pagination");
   pagination.classList.toggle("hidden", pageCount <= 1);
   pagination.innerHTML =
     pageCount > 1
