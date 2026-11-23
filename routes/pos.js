@@ -41,6 +41,10 @@ router.get("/dashboard", (req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "pos", "dashboard.html"));
 });
 
+router.get("/inventory", (req, res) => {
+  res.sendFile(path.join(__dirname, "..", "public", "pos", "inventory.html"));
+});
+
 router.get("/api/menu", (req, res) => {
   res.json(
     db

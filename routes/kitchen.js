@@ -24,7 +24,7 @@ router.get("/stock", (req, res) => {
 });
 
 router.get("/inventory", (req, res) => {
-  res.sendFile(path.join(__dirname, "..", "public", "kitchen", "inventory.html"));
+  res.sendFile(path.join(__dirname, "..", "public", "kitchen", "inventory-module.html"));
 });
 
 router.get("/waste", (req, res) => {

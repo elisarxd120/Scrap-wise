@@ -722,7 +722,7 @@ router.delete("/api/payroll/:id", (req, res) => {
 
 // A-04 Inventory page and APIs.
 router.get("/inventory", (req, res) => {
-  res.sendFile(path.join(__dirname, "..", "public", "admin", "inventory.html"));
+  res.sendFile(path.join(__dirname, "..", "public", "admin", "inventory-module.html"));
 });
 
 router.get("/api/inventory", (req, res) => {

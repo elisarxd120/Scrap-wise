@@ -1,3 +1,5 @@
+require("dotenv").config();
+
 const path = require("path");
 const express = require("express");
 const session = require("express-session");
@@ -9,6 +11,7 @@ const attendanceRoutes = require("./routes/attendance");
 const adminRoutes = require("./routes/admin");
 const posRoutes = require("./routes/pos");
 const kitchenRoutes = require("./routes/kitchen");
+const inventoryRoutes = require("./routes/inventory");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -37,6 +40,7 @@ app.use("/admin", express.static(path.join(__dirname, "public", "admin")));
 // Mount authentication API routes after session middleware is installed.
 app.use("/api", authRoutes);
 app.use("/api", attendanceRoutes);
+app.use("/api", inventoryRoutes);
 app.use("/pos", posRoutes);
 app.use("/kitchen", kitchenRoutes);
 app.use("/assets", express.static(path.join(__dirname, "assets")));

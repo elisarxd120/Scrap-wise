@@ -1,0 +1,13 @@
+.inventory-tabs{display:flex;gap:8px;margin-bottom:18px}
+.inventory-tabs button{border:1px solid #dde7e1;border-radius:20px;padding:8px 14px;background:#fff;color:#68766e;font-weight:700;cursor:pointer}
+.inventory-tabs button.active{background:#176b45;color:#fff;border-color:#176b45}
+.inventory-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end}
+.inventory-form label{display:grid;gap:6px;color:#526158;font-size:13px;font-weight:700}
+.inventory-form input,.inventory-form select{min-width:0;height:40px;padding:8px;border:1px solid #dde7e1;border-radius:7px;font:inherit}
+.inventory-form button{height:40px;padding:0 14px;border:0;border-radius:7px;background:#176b45;color:#fff;font-weight:700;cursor:pointer}
+.inventory-message{min-height:1.2em;margin-bottom:0}
+.inventory-message.error{color:#b42318}
+.inventory-message.success{color:#176b45}
+.status-low{display:inline-block;padding:4px 9px;border-radius:14px;background:#fee4e2;color:#b42318;font-weight:700}
+.status-good{display:inline-block;padding:4px 9px;border-radius:14px;background:#edf5f0;color:#176b45;font-weight:700}
+@media(max-width:600px){.inventory-form{grid-template-columns:1fr}}
