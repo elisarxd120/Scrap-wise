@@ -872,9 +872,6 @@ input {
   .brand small {
     display: none;
   }
-  .header-actions .header-button:first-child {
-    display: none;
-  }
   .header-button {
     padding: 0 8px;
   }

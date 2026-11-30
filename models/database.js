@@ -1,6 +1,7 @@
 const path = require("path");
 const Database = require("better-sqlite3");
 const bcrypt = require("bcrypt");
+const { refreshLowStockAlert } = require("../inventory-alerts");
 
 // Store SQLite data inside the project so it works across server restarts.
 const db = new Database(path.join(__dirname, "..", "data.sqlite"));
@@ -100,6 +101,10 @@ db.exec(`
     category TEXT NOT NULL DEFAULT 'ULAM PA!'
   );
 
+  CREATE TABLE IF NOT EXISTS menu_categories (
+    category TEXT PRIMARY KEY
+  );
+
   CREATE TABLE IF NOT EXISTS inventory_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -146,6 +151,15 @@ db.exec(`
     subtotal REAL NOT NULL CHECK(subtotal >= 0),
     FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
     FOREIGN KEY(item_id) REFERENCES menu_items(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS transaction_inventory_deductions (
+    transaction_id INTEGER NOT NULL,
+    inventory_item_id INTEGER NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0),
+    PRIMARY KEY(transaction_id, inventory_item_id),
+    FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+    FOREIGN KEY(inventory_item_id) REFERENCES inventory_items(id)
   );
 
   CREATE TABLE IF NOT EXISTS waste_logs (
@@ -220,6 +234,14 @@ db.exec(`
   );
 `);
 
+const alertColumns = db.prepare("PRAGMA table_info(alerts)").all();
+if (!alertColumns.some((column) => column.name === "entity_type")) {
+  db.prepare("ALTER TABLE alerts ADD COLUMN entity_type TEXT").run();
+}
+if (!alertColumns.some((column) => column.name === "entity_id")) {
+  db.prepare("ALTER TABLE alerts ADD COLUMN entity_id INTEGER").run();
+}
+
 // Compatibility column for Kitchen movement timestamps.
 const movementColumns = db.prepare("PRAGMA table_info(stock_movements)").all();
 if (!movementColumns.some((column) => column.name === "created_at")) {
@@ -249,6 +271,15 @@ if (!menuColumns.some((column) => column.name === "category")) {
     "ALTER TABLE menu_items ADD COLUMN category TEXT NOT NULL DEFAULT 'ULAM PA!'",
   ).run();
 }
+const inventoryColumns = db.prepare("PRAGMA table_info(inventory_items)").all();
+if (!inventoryColumns.some((column) => column.name === "menu_item_id")) {
+  db.prepare(
+    "ALTER TABLE inventory_items ADD COLUMN menu_item_id INTEGER REFERENCES menu_items(id) ON DELETE SET NULL",
+  ).run();
+}
+db.exec(
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_items_menu_item ON inventory_items(menu_item_id) WHERE menu_item_id IS NOT NULL",
+);
 db.exec(`
   CREATE TABLE IF NOT EXISTS pos_orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -327,6 +358,64 @@ if (db.prepare("SELECT COUNT(*) AS count FROM menu_items").get().count === 0) {
   insertMenu.run("Pork Adobo", 195);
   insertMenu.run("Vegetable Bowl", 145);
 }
+
+const defaultMenuCategories = [
+  "ULAM PA!",
+  "PAMPAGANA CHICHA",
+  "WOW INIHAW!",
+  "SABAW APAW",
+  "OH MY GULAY",
+  "THIS IS IT PANSIT!",
+  "KANIN PA MORE!",
+  "SOLO MEAL, SA DOBLE GUTOM",
+  "PANGHIMAGAS TAMIS",
+  "LAHOK LOMI",
+  "SALO-SALO FEAST SET",
+  "SA MALAMIG, INUMIN",
+  "FRUIT SODA",
+  "FRUITY SMOOTHIES",
+];
+const insertCategory = db.prepare(
+  "INSERT OR IGNORE INTO menu_categories (category) VALUES (?)",
+);
+defaultMenuCategories.forEach((category) => insertCategory.run(category));
+
+const syncMenuInventory = db.transaction(() => {
+  const menuItems = db.prepare("SELECT id, name, category FROM menu_items").all();
+  for (const menuItem of menuItems) {
+    insertCategory.run(menuItem.category);
+    let inventoryItem = db
+      .prepare("SELECT id FROM inventory_items WHERE menu_item_id = ?")
+      .get(menuItem.id);
+    if (!inventoryItem) {
+      inventoryItem = db
+        .prepare(
+          `SELECT id FROM inventory_items
+           WHERE menu_item_id IS NULL AND lower(name) = lower(?) AND lower(category) = lower(?)`,
+        )
+        .get(menuItem.name, menuItem.category);
+    }
+    if (inventoryItem) {
+      db.prepare(
+        "UPDATE inventory_items SET menu_item_id = ?, name = ?, category = ? WHERE id = ?",
+      ).run(menuItem.id, menuItem.name, menuItem.category, inventoryItem.id);
+    } else {
+      const result = db
+        .prepare(
+          `INSERT INTO inventory_items
+           (name, category, unit, quantity, reorder_level, menu_item_id)
+           VALUES (?, ?, 'pcs', 0, 5, ?)`,
+        )
+        .run(menuItem.name, menuItem.category, menuItem.id);
+      inventoryItem = { id: result.lastInsertRowid };
+    }
+    refreshLowStockAlert(db, inventoryItem.id);
+  }
+});
+syncMenuInventory();
+db.prepare("SELECT id FROM inventory_items")
+  .all()
+  .forEach((item) => refreshLowStockAlert(db, item.id));
 
 if (db.prepare("SELECT COUNT(*) AS count FROM iot_devices").get().count === 0) {
   db.prepare(

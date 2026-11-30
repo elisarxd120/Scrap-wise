@@ -1,24 +1,9 @@
 const path = require("path");
 const express = require("express");
 const db = require("../models/database");
+const { refreshLowStockAlert } = require("../inventory-alerts");
 
 const router = express.Router();
-const menuCategories = [
-  "ULAM PA!",
-  "PAMPAGANA CHICHA",
-  "WOW INIHAW!",
-  "SABAW APAW",
-  "OH MY GULAY",
-  "THIS IS IT PANSIT!",
-  "KANIN PA MORE!",
-  "SOLO MEAL, SA DOBLE GUTOM",
-  "PANGHIMAGAS TAMIS",
-  "LAHOK LOMI",
-  "SALO-SALO FEAST SET",
-  "SA MALAMIG, INUMIN",
-  "FRUIT SODA",
-  "FRUITY SMOOTHIES",
-];
 
 function requirePos(req, res, next) {
   const isApiRequest = req.path.startsWith("/api/");
@@ -41,15 +26,16 @@ router.get("/dashboard", (req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "pos", "dashboard.html"));
 });
 
-router.get("/inventory", (req, res) => {
-  res.sendFile(path.join(__dirname, "..", "public", "pos", "inventory.html"));
-});
-
 router.get("/api/menu", (req, res) => {
   res.json(
     db
       .prepare(
-        "SELECT id, name, category, price, is_available FROM menu_items ORDER BY category ASC, name ASC",
+        `SELECT m.id, m.name, m.category, m.price, m.is_available,
+                COALESCE(i.quantity, 0) AS inventory_quantity,
+                COALESCE(i.unit, 'pcs') AS inventory_unit
+         FROM menu_items m
+         LEFT JOIN inventory_items i ON i.menu_item_id = m.id
+         ORDER BY m.category ASC, m.name ASC`,
       )
       .all()
       .map((item) => ({ ...item, price: Number(item.price) })),
@@ -57,7 +43,70 @@ router.get("/api/menu", (req, res) => {
 });
 
 router.get("/api/menu/categories", (req, res) => {
-  res.json(menuCategories);
+  res.json(
+    db
+      .prepare("SELECT category FROM menu_categories ORDER BY category COLLATE NOCASE ASC")
+      .all()
+      .map((row) => row.category),
+  );
+});
+
+router.post("/api/menu/categories", (req, res) => {
+  const category = String(req.body.category || "").trim();
+  if (!category || category.length > 60)
+    return res.status(400).json({ error: "Category must be between 1 and 60 characters." });
+  const duplicate = db
+    .prepare("SELECT category FROM menu_categories WHERE lower(category) = lower(?)")
+    .get(category);
+  if (duplicate)
+    return res.status(409).json({ error: "That menu category already exists." });
+
+  db.transaction(() => {
+    db.prepare("INSERT INTO menu_categories (category) VALUES (?)").run(category);
+    db.prepare(
+      "INSERT INTO alerts (alert_type, message, is_read) VALUES ('menu-category-added', ?, 0)",
+    ).run(
+      `${req.session.user.full_name} added the menu category "${category}".`,
+    );
+  })();
+  res.status(201).json({ success: true, category });
+});
+
+router.put("/api/menu/categories/:category", (req, res) => {
+  const oldCategory = String(req.params.category || "").trim();
+  const category = String(req.body.category || "").trim();
+  if (!category || category.length > 60)
+    return res.status(400).json({ error: "Category must be between 1 and 60 characters." });
+  const existing = db
+    .prepare("SELECT category FROM menu_categories WHERE category = ?")
+    .get(oldCategory);
+  if (!existing) return res.status(404).json({ error: "Menu category not found." });
+  const duplicate = db
+    .prepare("SELECT category FROM menu_categories WHERE lower(category) = lower(?) AND category != ?")
+    .get(category, oldCategory);
+  if (duplicate)
+    return res.status(409).json({ error: "That menu category already exists." });
+
+  db.transaction(() => {
+    db.prepare("UPDATE menu_categories SET category = ? WHERE category = ?").run(
+      category,
+      oldCategory,
+    );
+    db.prepare("UPDATE menu_items SET category = ? WHERE category = ?").run(
+      category,
+      oldCategory,
+    );
+    db.prepare("UPDATE inventory_items SET category = ? WHERE category = ? AND menu_item_id IS NOT NULL").run(
+      category,
+      oldCategory,
+    );
+    db.prepare(
+      "INSERT INTO alerts (alert_type, message, is_read) VALUES ('menu-category-updated', ?, 0)",
+    ).run(
+      `${req.session.user.full_name} renamed menu category "${oldCategory}" to "${category}".`,
+    );
+  })();
+  res.json({ success: true, category });
 });
 
 router.get("/api/session", (req, res) => {
@@ -73,11 +122,39 @@ function validateMenuItem(body) {
   const category = String(input.category || "").trim();
   const price = Number(input.price);
   if (!name) return { error: "Menu item name is required." };
-  if (!menuCategories.includes(category))
+  if (!db.prepare("SELECT category FROM menu_categories WHERE category = ?").get(category))
     return { error: "Select a valid menu category." };
   if (!Number.isFinite(price) || price < 0)
     return { error: "Price must be zero or greater." };
   return { name, category, price };
+}
+
+function syncMenuInventory(menuItem) {
+  let inventoryItem = db
+    .prepare("SELECT id FROM inventory_items WHERE menu_item_id = ?")
+    .get(menuItem.id);
+  if (!inventoryItem) {
+    inventoryItem = db
+      .prepare(
+        `SELECT id FROM inventory_items
+         WHERE menu_item_id IS NULL AND lower(name) = lower(?) AND lower(category) = lower(?)`,
+      )
+      .get(menuItem.name, menuItem.category);
+  }
+  if (inventoryItem) {
+    db.prepare(
+      "UPDATE inventory_items SET menu_item_id = ?, name = ?, category = ? WHERE id = ?",
+    ).run(menuItem.id, menuItem.name, menuItem.category, inventoryItem.id);
+    return inventoryItem.id;
+  }
+  const result = db
+    .prepare(
+      `INSERT INTO inventory_items
+       (name, category, unit, quantity, reorder_level, menu_item_id)
+       VALUES (?, ?, 'pcs', 0, 5, ?)`,
+    )
+    .run(menuItem.name, menuItem.category, menuItem.id);
+  return result.lastInsertRowid;
 }
 
 router.post("/api/menu", (req, res) => {
@@ -89,10 +166,16 @@ router.post("/api/menu", (req, res) => {
   if (duplicate)
     return res.status(409).json({ error: "That menu item name already exists." });
 
-  const result = db
-    .prepare("INSERT INTO menu_items (name, category, price) VALUES (?, ?, ?)")
-    .run(name, category, price);
-  res.status(201).json({ success: true, id: result.lastInsertRowid });
+  const id = db.transaction(() => {
+    const result = db
+      .prepare("INSERT INTO menu_items (name, category, price) VALUES (?, ?, ?)")
+      .run(name, category, price);
+    const menuItem = { id: result.lastInsertRowid, name, category };
+    const inventoryItemId = syncMenuInventory(menuItem);
+    refreshLowStockAlert(db, inventoryItemId);
+    return menuItem.id;
+  })();
+  res.status(201).json({ success: true, id });
 });
 
 router.put("/api/menu/:id", (req, res) => {
@@ -110,9 +193,17 @@ router.put("/api/menu/:id", (req, res) => {
   if (duplicate)
     return res.status(409).json({ error: "That menu item name already exists." });
 
-  db.prepare(
-    "UPDATE menu_items SET name=?, category=?, price=?, is_available=? WHERE id=?",
-  ).run(name, category, price, isAvailable, req.params.id);
+  db.transaction(() => {
+    db.prepare(
+      "UPDATE menu_items SET name=?, category=?, price=?, is_available=? WHERE id=?",
+    ).run(name, category, price, isAvailable, req.params.id);
+    const inventoryItemId = syncMenuInventory({
+      id: menuItem.id,
+      name,
+      category,
+    });
+    refreshLowStockAlert(db, inventoryItemId);
+  })();
   res.json({ success: true });
 });
 
@@ -123,6 +214,7 @@ router.delete("/api/menu/:id", (req, res) => {
   if (!menuItem) return res.status(404).json({ error: "Menu item not found." });
 
   const removeMenuItem = db.transaction(() => {
+    db.prepare("UPDATE inventory_items SET menu_item_id=NULL WHERE menu_item_id=?").run(menuItem.id);
     db.prepare("UPDATE transaction_items SET item_id=NULL WHERE item_id=?").run(menuItem.id);
     db.prepare("UPDATE pos_order_items SET menu_item_id=NULL WHERE menu_item_id=?").run(menuItem.id);
     db.prepare("DELETE FROM menu_items WHERE id=?").run(menuItem.id);
@@ -293,8 +385,12 @@ router.post("/api/orders/:id/checkout", (req, res) => {
   if (!order) return res.status(404).json({ error: "Held order not found." });
   if (order.status !== "held")
     return res.status(409).json({ error: "This order is no longer held." });
-  const result = checkout(req, order, paymentMethod, discountPercentage, discountName, serviceChargePercentage);
-  res.status(201).json(result);
+  try {
+    const result = checkout(req, order, paymentMethod, discountPercentage, discountName, serviceChargePercentage);
+    res.status(201).json(result);
+  } catch (error) {
+    checkoutError(res, error);
+  }
 });
 
 router.post("/api/checkout", (req, res) => {
@@ -337,11 +433,15 @@ router.post("/api/checkout", (req, res) => {
     discount_name: discountName,
     service_charge_percentage: serviceChargePercentage,
   };
-  const result = db.transaction(() => {
-    const transaction = insertTransaction(req, order, paymentMethod, validated.items);
-    return transaction;
-  })();
-  res.status(201).json(result);
+  try {
+    const result = db.transaction(() => {
+      const transaction = insertTransaction(req, order, paymentMethod, validated.items);
+      return transaction;
+    })();
+    res.status(201).json(result);
+  } catch (error) {
+    checkoutError(res, error);
+  }
 });
 
 function insertTransaction(req, order, paymentMethod, items) {
@@ -369,6 +469,7 @@ function insertTransaction(req, order, paymentMethod, items) {
       item.subtotal,
     ),
   );
+  deductMenuInventory(req, items, code, now, result.lastInsertRowid);
   return {
     id: result.lastInsertRowid,
     transaction_code: code,
@@ -385,6 +486,66 @@ function insertTransaction(req, order, paymentMethod, items) {
     table_number: order.table_number || "",
     items,
   };
+}
+
+function deductMenuInventory(req, items, transactionCode, now, transactionId) {
+  const quantities = new Map();
+  for (const item of items) {
+    if (!item.menu_item_id)
+      throw new Error("A menu item in this order is no longer available.");
+    quantities.set(
+      item.menu_item_id,
+      (quantities.get(item.menu_item_id) || 0) + Number(item.quantity),
+    );
+  }
+
+  const updateStock = db.prepare(
+    "UPDATE inventory_items SET quantity = quantity - ? WHERE menu_item_id = ? AND quantity >= ?",
+  );
+  const findInventory = db.prepare(
+    "SELECT id, name, quantity, unit FROM inventory_items WHERE menu_item_id = ?",
+  );
+  const insertMovement = db.prepare(
+    `INSERT INTO stock_movements
+     (item_id, movement_type, quantity, movement_date, reason, recorded_by)
+     VALUES (?, 'out', ?, ?, ?, ?)`,
+  );
+  const recordDeduction = db.prepare(
+    `INSERT INTO transaction_inventory_deductions
+     (transaction_id, inventory_item_id, quantity) VALUES (?, ?, ?)`,
+  );
+
+  for (const [menuItemId, quantity] of quantities) {
+    const inventoryItem = findInventory.get(menuItemId);
+    if (!inventoryItem)
+      throw new Error("Inventory is not set up for a menu item in this order.");
+    const result = updateStock.run(quantity, menuItemId, quantity);
+    if (!result.changes)
+      throw new Error(
+        `Not enough stock: ${inventoryItem.name} (${Number(inventoryItem.quantity)} ${inventoryItem.unit} remaining).`,
+      );
+    insertMovement.run(
+      inventoryItem.id,
+      quantity,
+      now.slice(0, 10),
+      `POS sale ${transactionCode}`,
+      req.session.user.id,
+    );
+    recordDeduction.run(transactionId, inventoryItem.id, quantity);
+    refreshLowStockAlert(db, inventoryItem.id);
+  }
+}
+
+function checkoutError(res, error) {
+  if (
+    error.message.startsWith("Not enough stock:") ||
+    error.message.startsWith("A menu item") ||
+    error.message.startsWith("Inventory is not set up")
+  ) {
+    return res.status(409).json({ error: error.message });
+  }
+  console.error("POS checkout failed:", error);
+  return res.status(500).json({ error: "Unable to complete checkout." });
 }
 
 function checkout(req, order, paymentMethod, discountPercentage, discountName, serviceChargePercentage) {

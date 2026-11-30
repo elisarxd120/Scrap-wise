@@ -105,6 +105,13 @@ async function loadMenuCategories() {
     document.getElementById("menu-category").innerHTML =
       '<option value="">Select a category</option>' +
       menuCategories.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("");
+    const categorySelect = document.getElementById("category-edit-select");
+    const previousCategory = categorySelect.value;
+    categorySelect.innerHTML = menuCategories
+      .map((category) => `<option value="${esc(category)}">${esc(category)}</option>`)
+      .join("");
+    if (menuCategories.includes(previousCategory))
+      categorySelect.value = previousCategory;
   } catch (error) {
     toast(`Unable to load menu categories: ${error.message}`, true);
   }
@@ -168,8 +175,11 @@ function renderMenu() {
   const rows = menu.filter(
     (item) =>
       (filter === "all" ||
-        (filter === "available" && item.is_available === 1) ||
-        (filter === "unavailable" && item.is_available === 0)) &&
+        (filter === "available" &&
+          item.is_available === 1 &&
+          Number(item.inventory_quantity) >= 1) ||
+        (filter === "unavailable" &&
+          (item.is_available === 0 || Number(item.inventory_quantity) < 1))) &&
       `${item.name} ${item.category}`.toLowerCase().includes(search),
   );
   const sort = document.getElementById("menu-sort").value;
@@ -192,8 +202,11 @@ function renderMenu() {
   grid.innerHTML = pageRows.length
     ? pageRows
         .map(
-          (item) =>
-            `<article class="menu-card ${item.is_available ? "" : "unavailable"}" data-item-id="${item.id}"><div class="menu-card-top"><h3>${esc(item.name)}</h3><span class="status-dot"></span></div><div><small class="menu-card-category">${esc(item.category)}</small><br><span class="menu-card-price">${money(item.price)}</span><br><small>${item.is_available ? "Available" : "Unavailable"}</small></div></article>`,
+        (item) => {
+          const available =
+            item.is_available === 1 && Number(item.inventory_quantity) >= 1;
+          return `<article class="menu-card ${available ? "" : "unavailable"}" data-item-id="${item.id}"><div class="menu-card-top"><h3>${esc(item.name)}</h3><span class="status-dot"></span></div><div><small class="menu-card-category">${esc(item.category)}</small><br><span class="menu-card-price">${money(item.price)}</span><br><small>${available ? `${Number(item.inventory_quantity)} ${esc(item.inventory_unit)} in stock` : "Unavailable · out of stock"}</small></div></article>`;
+        },
         )
         .join("")
     : '<p class="loading">No menu items found.</p>';
@@ -232,10 +245,18 @@ document.getElementById("menu-grid").addEventListener("click", (event) => {
   const card = event.target.closest(".menu-card");
   if (!card) return;
   const item = menu.find((row) => row.id === Number(card.dataset.itemId));
-  if (!item || item.is_available !== 1)
+  if (
+    !item ||
+    item.is_available !== 1 ||
+    Number(item.inventory_quantity) < 1
+  )
     return toast("This item is unavailable.", true);
   const existing = cart.find((row) => row.id === item.id);
-  if (existing) existing.quantity++;
+  if (existing) {
+    if (existing.quantity >= Math.floor(Number(item.inventory_quantity)))
+      return toast(`Only ${item.inventory_quantity} ${item.inventory_unit} in stock.`, true);
+    existing.quantity++;
+  }
   else
     cart.push({
       id: item.id,
@@ -254,8 +275,12 @@ document.getElementById("order-items").addEventListener("click", (event) => {
   );
   const row = cart.find((item) => item.id === id);
   if (!row) return;
-  if (plus) row.quantity++;
-  else row.quantity--;
+  if (plus) {
+    const menuItem = menu.find((item) => item.id === id);
+    if (menuItem && row.quantity >= Math.floor(Number(menuItem.inventory_quantity)))
+      return toast(`Only ${menuItem.inventory_quantity} ${menuItem.inventory_unit} in stock.`, true);
+    row.quantity++;
+  } else row.quantity--;
   if (row.quantity <= 0) cart = cart.filter((item) => item.id !== id);
   renderCart();
 });
@@ -313,6 +338,58 @@ document
 document
   .getElementById("add-menu-button")
   .addEventListener("click", () => openMenuEditor("add"));
+document
+  .getElementById("manage-categories-button")
+  .addEventListener("click", async () => {
+    await loadMenuCategories();
+    document.getElementById("category-add-error").textContent = "";
+    document.getElementById("category-edit-error").textContent = "";
+    document.getElementById("category-edit-name").value =
+      document.getElementById("category-edit-select").value;
+    document.getElementById("category-modal").classList.remove("hidden");
+  });
+document
+  .getElementById("category-add-form")
+  .addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const category = document.getElementById("new-category-name").value.trim();
+    try {
+      await api("/pos/api/menu/categories", {
+        method: "POST",
+        body: JSON.stringify({ category }),
+      });
+      event.currentTarget.reset();
+      await loadMenuCategories();
+      toast("Category added. The admin has been notified.");
+    } catch (error) {
+      document.getElementById("category-add-error").textContent = error.message;
+    }
+  });
+document
+  .getElementById("category-edit-select")
+  .addEventListener("change", (event) => {
+    document.getElementById("category-edit-name").value = event.target.value;
+  });
+document
+  .getElementById("category-edit-form")
+  .addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const oldCategory = document.getElementById("category-edit-select").value;
+    const category = document.getElementById("category-edit-name").value.trim();
+    try {
+      await api(`/pos/api/menu/categories/${encodeURIComponent(oldCategory)}`, {
+        method: "PUT",
+        body: JSON.stringify({ category }),
+      });
+      await loadMenuCategories();
+      document.getElementById("category-edit-select").value = category;
+      document.getElementById("category-edit-name").value = category;
+      await loadMenu();
+      toast("Category renamed. The admin has been notified.");
+    } catch (error) {
+      document.getElementById("category-edit-error").textContent = error.message;
+    }
+  });
 document
   .getElementById("menu-item-select")
   .addEventListener("change", populateMenuEditor);

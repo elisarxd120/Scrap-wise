@@ -55,6 +55,8 @@ async function editItem(id) {
   form.elements.unit.value = item.unit;
   form.elements.quantity.value = item.quantity;
   form.elements.reorder_level.value = item.reorder_level;
+  form.elements.name.readOnly = Boolean(item.menu_item_id);
+  form.elements.category.readOnly = Boolean(item.menu_item_id);
   document.getElementById("item-error").textContent = "";
   itemModal.classList.remove("hidden");
 }
@@ -196,6 +198,8 @@ document.getElementById("add-item").addEventListener("click", () => {
   editingItemId = null;
   const form = document.getElementById("item-form");
   form.reset();
+  form.elements.name.readOnly = false;
+  form.elements.category.readOnly = false;
   document.getElementById("item-modal-title").textContent = "Add Item";
   document.getElementById("item-error").textContent = "";
   itemModal.classList.remove("hidden");

@@ -3,8 +3,69 @@ const express = require("express");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 const db = require("../models/database");
+const { refreshLowStockAlert } = require("../inventory-alerts");
 
 const router = express.Router();
+
+function updateTransactionInventory(
+  req,
+  transaction,
+  currentDeductions,
+  nextDeductions,
+  action,
+) {
+  const previous = new Map(
+    currentDeductions.map((row) => [
+      Number(row.inventory_item_id),
+      Number(row.quantity),
+    ]),
+  );
+  const next = new Map(nextDeductions);
+  const itemIds = new Set([...previous.keys(), ...next.keys()]);
+  const movementDate = new Date().toISOString().slice(0, 10);
+
+  for (const itemId of itemIds) {
+    const delta = (previous.get(itemId) || 0) - (next.get(itemId) || 0);
+    if (!delta) continue;
+    const item = db
+      .prepare("SELECT id, name, quantity FROM inventory_items WHERE id = ?")
+      .get(itemId);
+    if (!item)
+      throw new Error(`Inventory item #${itemId} is no longer available.`);
+    const result = db
+      .prepare(
+        `UPDATE inventory_items SET quantity = quantity + ?
+         WHERE id = ? AND quantity + ? >= 0`,
+      )
+      .run(delta, itemId, delta);
+    if (!result.changes)
+      throw new Error(`Not enough stock: ${item.name}.`);
+    db.prepare(
+      `INSERT INTO stock_movements
+       (item_id, movement_type, quantity, movement_date, reason, recorded_by)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(
+      itemId,
+      delta > 0 ? "in" : "out",
+      Math.abs(delta),
+      movementDate,
+      `POS ${action} ${transaction.transaction_code}`,
+      req.session.user.id,
+    );
+    refreshLowStockAlert(db, itemId);
+  }
+
+  db.prepare(
+    "DELETE FROM transaction_inventory_deductions WHERE transaction_id = ?",
+  ).run(transaction.id);
+  const recordDeduction = db.prepare(
+    `INSERT INTO transaction_inventory_deductions
+     (transaction_id, inventory_item_id, quantity) VALUES (?, ?, ?)`,
+  );
+  for (const [itemId, quantity] of next) {
+    if (quantity > 0) recordDeduction.run(transaction.id, itemId, quantity);
+  }
+}
 
 // Every route mounted under /admin requires an authenticated Admin account.
 function requireAdmin(req, res, next) {
@@ -722,7 +783,7 @@ router.delete("/api/payroll/:id", (req, res) => {
 
 // A-04 Inventory page and APIs.
 router.get("/inventory", (req, res) => {
-  res.sendFile(path.join(__dirname, "..", "public", "admin", "inventory-module.html"));
+  res.sendFile(path.join(__dirname, "..", "public", "admin", "inventory.html"));
 });
 
 router.get("/api/inventory", (req, res) => {
@@ -781,6 +842,7 @@ router.post("/api/inventory", (req, res) => {
     null,
     JSON.stringify(item),
   );
+  refreshLowStockAlert(db, result.lastInsertRowid);
   res.status(201).json({ success: true, id: result.lastInsertRowid });
 });
 
@@ -801,6 +863,13 @@ router.put("/api/inventory/:id", (req, res) => {
     return res
       .status(409)
       .json({ error: "An inventory item with this name already exists." });
+  if (
+    oldItem.menu_item_id &&
+    (item.name !== oldItem.name || item.category !== oldItem.category)
+  )
+    return res.status(400).json({
+      error: "Menu-linked inventory names and categories are managed from the POS menu.",
+    });
   db.prepare(
     "UPDATE inventory_items SET name=?, category=?, unit=?, quantity=?, reorder_level=? WHERE id=?",
   ).run(
@@ -819,6 +888,7 @@ router.put("/api/inventory/:id", (req, res) => {
     JSON.stringify(oldItem),
     JSON.stringify(item),
   );
+  refreshLowStockAlert(db, req.params.id);
   res.json({ success: true });
 });
 
@@ -828,6 +898,10 @@ router.delete("/api/inventory/:id", (req, res) => {
     .get(req.params.id);
   if (!item)
     return res.status(404).json({ error: "Inventory item not found." });
+  if (item.menu_item_id)
+    return res.status(409).json({
+      error: "This inventory item is linked to a POS menu item and cannot be deleted.",
+    });
   const movements = db
     .prepare("SELECT COUNT(*) AS count FROM stock_movements WHERE item_id = ?")
     .get(req.params.id).count;
@@ -914,7 +988,9 @@ router.post("/api/inventory/movements", (req, res) => {
     );
     return result.lastInsertRowid;
   });
-  res.status(201).json({ success: true, id: transaction() });
+  const movementId = transaction();
+  refreshLowStockAlert(db, movement.item_id);
+  res.status(201).json({ success: true, id: movementId });
 });
 
 router.put("/api/inventory/movements/:id", (req, res) => {
@@ -1020,6 +1096,8 @@ router.put("/api/inventory/movements/:id", (req, res) => {
       .status(400)
       .json({ error: error.message || "Unable to update stock movement." });
   }
+  refreshLowStockAlert(db, oldMovement.item_id);
+  refreshLowStockAlert(db, movement.item_id);
   res.json({ success: true });
 });
 
@@ -1059,6 +1137,7 @@ router.delete("/api/inventory/movements/:id", (req, res) => {
     );
   });
   transaction();
+  refreshLowStockAlert(db, movement.item_id);
   res.json({ success: true });
 });
 
@@ -1156,6 +1235,12 @@ router.put("/api/transactions/:id", (req, res) => {
     return res
       .status(400)
       .json({ error: "At least one line item is required." });
+  const currentDeductions = db
+    .prepare(
+      "SELECT inventory_item_id, quantity FROM transaction_inventory_deductions WHERE transaction_id = ?",
+    )
+    .all(req.params.id);
+  const inventoryTracked = currentDeductions.length > 0;
 
   const normalized = [];
   for (const item of items) {
@@ -1174,8 +1259,30 @@ router.put("/api/transactions/:id", (req, res) => {
           "Each line item needs a name, positive whole quantity, and valid price.",
       });
     }
+    let menuItemId = null;
+    let inventoryItemId = null;
+    if (inventoryTracked) {
+      const menuItem = db
+        .prepare("SELECT id FROM menu_items WHERE lower(name) = lower(?)")
+        .get(name);
+      if (!menuItem)
+        return res.status(400).json({
+          error: "POS transaction items must match a menu item with inventory.",
+        });
+      const inventoryItem = db
+        .prepare("SELECT id FROM inventory_items WHERE menu_item_id = ?")
+        .get(menuItem.id);
+      if (!inventoryItem)
+        return res.status(409).json({
+          error: `Inventory is not set up for ${name}.`,
+        });
+      menuItemId = menuItem.id;
+      inventoryItemId = inventoryItem.id;
+    }
     normalized.push({
       id: Number(item.id) || null,
+      item_id: menuItemId,
+      inventory_item_id: inventoryItemId,
       item_name: name,
       quantity,
       unit_price: Math.round(unitPrice * 100) / 100,
@@ -1189,6 +1296,22 @@ router.put("/api/transactions/:id", (req, res) => {
         "SELECT * FROM transaction_items WHERE transaction_id=? ORDER BY id ASC",
       )
       .all(req.params.id);
+    if (inventoryTracked) {
+      const nextDeductions = new Map();
+      for (const item of normalized) {
+       nextDeductions.set(
+         item.inventory_item_id,
+         (nextDeductions.get(item.inventory_item_id) || 0) + item.quantity,
+       );
+      }
+      updateTransactionInventory(
+       req,
+       oldTransaction,
+       currentDeductions,
+       nextDeductions,
+       "correction",
+      );
+    }
     db.prepare("UPDATE transactions SET payment_method=? WHERE id=?").run(
       paymentMethod,
       req.params.id,
@@ -1197,11 +1320,12 @@ router.put("/api/transactions/:id", (req, res) => {
       req.params.id,
     );
     const insert = db.prepare(
-      "INSERT INTO transaction_items (transaction_id, item_name, quantity, unit_price, subtotal) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO transaction_items (transaction_id, item_id, item_name, quantity, unit_price, subtotal) VALUES (?, ?, ?, ?, ?, ?)",
     );
     for (const item of normalized)
       insert.run(
         req.params.id,
+        item.item_id,
         item.item_name,
         item.quantity,
         item.unit_price,
@@ -1228,7 +1352,14 @@ router.put("/api/transactions/:id", (req, res) => {
       }),
     );
   });
-  transactionWrite();
+  try {
+    transactionWrite();
+  } catch (error) {
+    if (error.message.startsWith("Not enough stock:"))
+      return res.status(409).json({ error: error.message });
+    console.error("Transaction correction failed:", error);
+    return res.status(500).json({ error: "Unable to correct transaction." });
+  }
   res.json({ success: true });
 });
 
@@ -1244,22 +1375,37 @@ router.post("/api/transactions/:id/void", (req, res) => {
   if (!reason)
     return res.status(400).json({ error: "A void reason is required." });
   const voidedAt = new Date().toISOString();
-  db.prepare(
-    "UPDATE transactions SET status='voided', void_reason=?, voided_by=?, voided_at=? WHERE id=?",
-  ).run(reason, req.session.user.id, voidedAt, req.params.id);
-  logAudit(
-    req,
-    "VOID",
-    "transaction",
-    req.params.id,
-    JSON.stringify(transaction),
-    JSON.stringify({
-      status: "voided",
-      reason,
-      voided_by: req.session.user.full_name,
-      voided_at: voidedAt,
-    }),
-  );
+  const currentDeductions = db
+    .prepare(
+      "SELECT inventory_item_id, quantity FROM transaction_inventory_deductions WHERE transaction_id = ?",
+    )
+    .all(transaction.id);
+  const voidWrite = db.transaction(() => {
+    if (currentDeductions.length)
+      updateTransactionInventory(req, transaction, currentDeductions, [], "void");
+    db.prepare(
+      "UPDATE transactions SET status='voided', void_reason=?, voided_by=?, voided_at=? WHERE id=?",
+    ).run(reason, req.session.user.id, voidedAt, req.params.id);
+    logAudit(
+      req,
+      "VOID",
+      "transaction",
+      req.params.id,
+      JSON.stringify(transaction),
+      JSON.stringify({
+        status: "voided",
+        reason,
+        voided_by: req.session.user.full_name,
+        voided_at: voidedAt,
+      }),
+    );
+  });
+  try {
+    voidWrite();
+  } catch (error) {
+    console.error("Transaction void failed:", error);
+    return res.status(500).json({ error: "Unable to void transaction." });
+  }
   res.json({ success: true });
 });
 

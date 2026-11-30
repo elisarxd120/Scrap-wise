@@ -305,3 +305,13 @@ http://localhost:3000
 ```
 
 Log in with an approved account that has the `POS Staff` role. POS Staff are automatically redirected to `/pos/dashboard`.
+
+## POS inventory and category updates
+
+The POS menu remains at `/pos/dashboard`. The separate `/pos/inventory` page has been removed; inventory is managed by Admin from `/admin/inventory`.
+
+Every existing and newly added POS menu item has a linked inventory record with the same item name and category. New menu-item stock starts at zero and must be stocked by Admin before it can be ordered. POS displays current stock, rejects unavailable/out-of-stock items, and deducts sold quantities only when payment completes. Held and cancelled orders do not change inventory. Completed sales create stock-out movements and are rolled back atomically if inventory is insufficient.
+
+POS Staff can use **Manage Categories** to add and rename menu categories. New and renamed categories are available in the menu editor; Admin receives an unread notification through the existing notification bell. Inventory category/name values linked to a POS menu item are kept in sync and cannot be changed directly from Inventory. Admin transaction corrections adjust the linked stock, and voiding a POS transaction restores its deducted stock.
+
+Low-stock inventory changes create or update an unread Admin notification immediately, including when a POS sale brings an item to or below its reorder level. Restocking above the reorder level marks the related low-stock alert as read. These alerts appear in the Admin notification bell and dashboard.

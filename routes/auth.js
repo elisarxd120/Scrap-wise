@@ -1,6 +1,7 @@
 const express = require("express");
 const bcrypt = require("bcrypt");
 const db = require("../models/database");
+const { refreshLowStockAlert } = require("../inventory-alerts");
 
 const router = express.Router();
 
@@ -191,25 +192,10 @@ router.post("/waste-readings", (req, res) => {
       }
     }
 
-    const lowItems = db
-      .prepare(
-        "SELECT id, name, quantity FROM inventory_items WHERE quantity <= reorder_level ORDER BY name ASC",
-      )
+    const inventoryItems = db
+      .prepare("SELECT id FROM inventory_items")
       .all();
-    for (const item of lowItems) {
-      const existing = db
-        .prepare(
-          "SELECT id FROM alerts WHERE alert_type='low-stock' AND is_read=0 AND message LIKE ? LIMIT 1",
-        )
-        .get(`%${item.name}%`);
-      if (!existing) {
-        db.prepare(
-          "INSERT INTO alerts (alert_type, message, is_read) VALUES ('low-stock', ?, 0)",
-        ).run(
-          `${item.name} is low or out of stock (${Number(item.quantity).toFixed(2)} remaining).`,
-        );
-      }
-    }
+    for (const item of inventoryItems) refreshLowStockAlert(db, item.id);
   });
   transaction();
   res.status(201).json({ success: true });

@@ -13,7 +13,6 @@
         <div><strong>Scrap-Wise</strong><small>Point of Sale</small></div>
       </div>
       <div class="header-actions">
-        <a class="header-button" href="/pos/inventory">Inventory POS</a>
         <button class="header-button" id="summary-button">Shift Summary</button
         ><button class="header-button" id="held-button">
           Pending Orders <b id="held-count">0</b>
@@ -37,6 +36,9 @@
             </button>
             <button class="header-button" id="edit-menu-button" type="button">
               Edit Menu
+            </button>
+            <button class="header-button" id="manage-categories-button" type="button">
+              Manage Categories
             </button>
             <label class="menu-select-control">
               <span>Sort</span>
@@ -118,6 +120,46 @@
         </div>
       </aside>
     </main>
+
+    <div class="modal hidden" id="category-modal">
+      <div class="modal-card menu-edit-card">
+        <header>
+          <div>
+            <p class="eyebrow">Menu Management</p>
+            <h2>Manage Categories</h2>
+          </div>
+          <button class="modal-close" data-close="category-modal" type="button">
+            ×
+          </button>
+        </header>
+        <section class="menu-edit-fields">
+          <form id="category-add-form">
+            <div class="field">
+              <label for="new-category-name">Add category</label>
+              <input id="new-category-name" maxlength="60" required />
+            </div>
+            <p class="modal-error" id="category-add-error"></p>
+            <footer>
+              <button class="pay-button" type="submit">Add Category</button>
+            </footer>
+          </form>
+          <form id="category-edit-form">
+            <div class="field">
+              <label for="category-edit-select">Category to rename</label>
+              <select id="category-edit-select" required></select>
+            </div>
+            <div class="field">
+              <label for="category-edit-name">New category name</label>
+              <input id="category-edit-name" maxlength="60" required />
+            </div>
+            <p class="modal-error" id="category-edit-error"></p>
+            <footer>
+              <button class="pay-button" type="submit">Rename Category</button>
+            </footer>
+          </form>
+        </section>
+      </div>
+    </div>
 
     <div class="modal hidden" id="menu-modal">
       <div class="modal-card menu-edit-card">
