@@ -1,52 +1,76 @@
 # Supabase Integration Guide
 
-This guide describes how to replace the SQLite database used by ScrapWise with Supabase PostgreSQL and what tables, columns, indexes, security rules, and application changes are required.
+This guide describes the complete process for replacing the current SQLite storage with Supabase PostgreSQL.
+
+## Current application state
+
+ScrapWise currently uses two SQLite databases:
+
+| Database | Used by | Purpose |
+|---|---|---|
+| `data.sqlite` | `models/database.js` and most routes | Users, employees, attendance, menu items, main inventory, transactions, POS held orders, waste, alerts, settings, payroll, and audit data |
+| `scrapwise.db` | `db.js`, `inventory.js`, `routes/inventory.js`, and `test/inventory.test.js` | A separate legacy/menu inventory system, order records, and stock movements |
+
+This is not two redundant copies of the same database. The schemas are different. Integrating Supabase therefore requires:
+
+1. Selecting one inventory design.
+2. Migrating or merging both inventory datasets.
+3. Updating every route that references SQLite.
+4. Adding PostgreSQL transaction functions for multi-table operations.
+5. Retiring `better-sqlite3`, `db.js`, `scrapwise.db`, and `routes/inventory.js` only after verification.
+
+Recommended target: keep the inventory schema in `data.sqlite` as the system inventory and migrate the POS menu and legacy order data into the Supabase POS tables. Do not continue using `scrapwise.db` after migration.
 
 ## Architecture
 
-Keep the Express application as the backend. The browser should continue calling the existing `/api`, `/admin`, `/pos`, and `/kitchen` routes.
+Keep Express as the trusted backend and the existing browser routes unchanged:
 
 ```text
 Browser
   -> Express routes
-  -> Supabase server client using SUPABASE_SERVICE_ROLE_KEY
+  -> Supabase server client
   -> Supabase PostgreSQL
 
 IoT scale
   -> POST /api/waste-readings
-  -> Express validates device_id and api_key
+  -> Express validates API key and device
   -> Supabase PostgreSQL
 ```
 
-Do not expose the service-role key in HTML or JavaScript. Never put `SUPABASE_SERVICE_ROLE_KEY` in a Vite, React, browser, or public environment variable.
+Do not expose `SUPABASE_SERVICE_ROLE_KEY` in HTML, JavaScript, build output, or public environment variables. The service-role key bypasses Row Level Security and must only be used by trusted server code.
 
-The existing custom login system stores bcrypt password hashes in the `users` table. Supabase Auth can be integrated later, but it is not required for the database migration. Keep the service-role backend until the session and role system has been deliberately migrated to Supabase Auth/RLS.
+The application also uses its own bcrypt password system and Express sessions. Supabase Auth is optional and is not required for this migration. Keep the existing login/session implementation unless it is migrated deliberately.
 
 ## 1. Create the Supabase project
 
-1. Create a project at [Supabase](https://supabase.com/dashboard).
-2. Choose a database password and store it securely.
-3. Wait for provisioning to finish.
+1. Create a project in the Supabase dashboard.
+2. Save the database password in a secure password manager.
+3. Wait for project provisioning.
 4. Open **Project Settings > API** and copy:
    - Project URL
-   - `anon` public key (optional for browser-side features)
-   - `service_role` secret key (server only)
-5. Add these server environment variables:
+   - `anon` key, if browser-side Supabase features will be used
+   - `service_role` secret key
+
+For server-side Express integration, add:
 
 ```env
 SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_SECRET
-SUPABASE_DB_PASSWORD=YOUR_DATABASE_PASSWORD
 SESSION_SECRET=use-a-long-random-production-secret
+GMAIL_USER=your-gmail-address@gmail.com
+GMAIL_APP_PASSWORD=your-gmail-app-password
+RESTAURANT_EMAIL=restaurant@example.com
 ```
 
-Generate a separate session secret, for example:
+Generate a separate session secret:
 
 ```powershell
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-## 2. Install the Supabase client
+Never retain the fallback session secret in production.
+
+## 2. Install the Supabase server client
 
 ```powershell
 npm install @supabase/supabase-js
@@ -78,11 +102,11 @@ const supabase = createClient(
 module.exports = supabase;
 ```
 
-The service-role client bypasses Row Level Security and is appropriate only in trusted Express server code.
+Do not use this client in browser JavaScript.
 
-## 3. Run this schema in Supabase SQL Editor
+## 3. Run the PostgreSQL schema
 
-Create the tables in the `public` schema. This schema preserves all application features currently implemented in SQLite.
+The following schema covers the active application in `data.sqlite`, including POS menu categories, held orders, and payment details used by checkout.
 
 ```sql
 create type user_role as enum ('Admin', 'Kitchen Staff', 'POS Staff');
@@ -105,8 +129,7 @@ create table public.users (
   status user_status not null,
   is_active boolean not null default true,
   must_change_password boolean not null default false,
-  created_at timestamptz not null default now(),
-  constraint users_username_trimmed check (length(btrim(username)) > 0)
+  created_at timestamptz not null default now()
 );
 
 create table public.employees (
@@ -128,13 +151,15 @@ create table public.attendance (
   time_in time,
   time_out time,
   status attendance_status not null,
-  hours_worked numeric(8, 2) not null default 0 check (hours_worked >= 0)
+  hours_worked numeric(8, 2) not null default 0 check (hours_worked >= 0),
+  unique (employee_id, attendance_date)
 );
 
 create table public.menu_items (
   id bigint generated always as identity primary key,
   name text not null unique,
   price numeric(12, 2) not null check (price >= 0),
+  category text not null default 'ULAM PA!',
   is_available boolean not null default true
 );
 
@@ -143,8 +168,8 @@ create table public.inventory_items (
   name text not null,
   category text not null,
   unit text not null,
-  quantity numeric(14, 3) not null default 0,
-  reorder_level numeric(14, 3) not null default 0
+  quantity numeric(14, 3) not null default 0 check (quantity >= 0),
+  reorder_level numeric(14, 3) not null default 0 check (reorder_level >= 0)
 );
 
 create table public.stock_movements (
@@ -163,16 +188,21 @@ create table public.transactions (
   transaction_code text not null unique,
   transaction_date timestamptz not null,
   cashier_id bigint references public.users(id),
+  subtotal numeric(12, 2) not null default 0 check (subtotal >= 0),
+  discount_percentage numeric(5, 2) not null default 0
+    check (discount_percentage in (0, 5)),
+  discount_name text,
+  discount_amount numeric(12, 2) not null default 0 check (discount_amount >= 0),
+  service_charge_percentage numeric(5, 2) not null default 0
+    check (service_charge_percentage in (0, 3)),
+  service_charge_amount numeric(12, 2) not null default 0
+    check (service_charge_amount >= 0),
   total numeric(12, 2) not null default 0 check (total >= 0),
   payment_method text not null,
   status transaction_status not null default 'completed',
   void_reason text,
   voided_by bigint references public.users(id),
   voided_at timestamptz,
-  subtotal numeric(12, 2),
-  discount_percentage numeric(5, 2) check (
-    discount_percentage >= 0 and discount_percentage <= 100
-  ),
   order_type order_type,
   table_number text
 );
@@ -279,11 +309,16 @@ create table public.payroll_records (
   unique (employee_id, cycle_start, cycle_end),
   check (cycle_end >= cycle_start)
 );
+
+create table public.schema_migrations (
+  migration text primary key,
+  applied_at timestamptz not null default now()
+);
 ```
 
-## 4. Add indexes
+The `schema_migrations` table is optional for the Supabase migration but useful for data-import and application migrations.
 
-These indexes support the queries, date reports, kitchen stock checks, alert checks, and transaction lookups used by the application.
+## 4. Add indexes
 
 ```sql
 create index attendance_employee_date_idx
@@ -292,8 +327,8 @@ create index stock_movements_item_date_idx
   on public.stock_movements (item_id, movement_date desc);
 create index stock_movements_recorded_by_idx
   on public.stock_movements (recorded_by);
-create index transactions_cashier_idx
-  on public.transactions (cashier_id);
+create index transactions_cashier_status_idx
+  on public.transactions (cashier_id, status);
 create index transactions_date_idx
   on public.transactions (transaction_date desc);
 create index transaction_items_transaction_idx
@@ -302,19 +337,27 @@ create index pos_orders_cashier_status_idx
   on public.pos_orders (cashier_id, status);
 create index pos_order_items_order_idx
   on public.pos_order_items (order_id);
+create index waste_logs_recorded_at_idx
+  on public.waste_logs (recorded_at desc);
 create index waste_logs_device_date_idx
   on public.waste_logs (device_id, recorded_at desc);
-create index alerts_unread_type_idx
-  on public.alerts (alert_type, is_read, created_at desc);
+create index alerts_unread_idx
+  on public.alerts (is_read, created_at desc);
 create index audit_log_created_idx
   on public.audit_log (created_at desc);
 create index payroll_employee_cycle_idx
   on public.payroll_records (employee_id, cycle_start, cycle_end);
+create index inventory_items_category_idx
+  on public.inventory_items (category);
+create index menu_items_category_idx
+  on public.menu_items (category);
+create unique index inventory_items_name_lower_idx
+  on public.inventory_items (lower(name));
 ```
 
-## 5. Enable Row Level Security
+## 5. Enable RLS
 
-Because all routes presently use a server-side Supabase client, enable RLS on every table and add no permissive browser policy.
+Enable RLS on every application table:
 
 ```sql
 alter table public.users enable row level security;
@@ -333,15 +376,16 @@ alter table public.alerts enable row level security;
 alter table public.settings enable row level security;
 alter table public.audit_log enable row level security;
 alter table public.payroll_records enable row level security;
+alter table public.schema_migrations enable row level security;
 ```
 
-The service-role key bypasses these policies. Do not expose a table policy, anonymous table access, or a direct browser `select`/`insert` call for these tables until the app uses Supabase Auth and complete role policies.
+Do not add permissive anonymous policies. Since Express uses the service-role key, RLS does not affect the server client. Browser JavaScript must continue through Express routes. If Supabase Auth is adopted later, add narrowly scoped role policies and replace the service-role browser architecture completely.
 
-## 6. Seed the first users and settings
+## 6. Prepare production data
 
-Bcrypt hashes cannot be generated in PostgreSQL using the previous SQLite hashes as-is, and existing hashes can be copied from SQLite without modification.
+Do not import demo users or transactions into production.
 
-Required non-sample settings:
+Required settings:
 
 ```sql
 insert into public.settings (key, value) values
@@ -350,20 +394,27 @@ insert into public.settings (key, value) values
 on conflict (key) do update set value = excluded.value;
 ```
 
-For a fresh installation, generate a new admin password hash in Node.js and insert the result:
+Generate a bcrypt password hash on the server:
 
 ```powershell
 node -e "console.log(require('bcrypt').hashSync('choose-a-new-password', 10))"
 ```
 
+Insert the resulting hash into the admin user:
+
 ```sql
 insert into public.users (
-  full_name, username, password_hash, role, status, is_active, must_change_password
-)
-values (
+  full_name,
+  username,
+  password_hash,
+  role,
+  status,
+  is_active,
+  must_change_password
+) values (
   'Administrator',
   'admin001',
-  '$2b$YOUR_GENERATED_BCRYPT_HASH',
+  '$2b$GENERATED_BCRYPT_HASH',
   'Admin',
   'approved',
   true,
@@ -371,24 +422,33 @@ values (
 );
 ```
 
-Immediately change the seeded password after deployment. Remove any sample kitchen account, employees, menu items, transactions, and waste logs rather than migrating them into a production database.
+Remove or quarantine sample accounts, employees, menu items, inventory quantities, transactions, waste logs, and alerts before go-live. Existing bcrypt hashes can be copied directly if the migration is not changing passwords.
 
-## 7. Migrate SQLite data
+## 7. Migrate data
 
-Use the existing `data.sqlite` as the source. A migration can export each SQLite table to a JSON/CSV file and then import it with a Node script or the Supabase dashboard.
+### Before migration
 
-Before migration:
+1. Stop the application so SQLite is not being updated.
+2. Back up `data.sqlite`, `scrapwise.db`, and their WAL/SHM files.
+3. Export only approved production records.
+4. Decide the surviving inventory items and resolve duplicate names case-insensitively.
+5. Define explicit old-SQLite-ID to new-Supabase-ID maps.
+6. Record a source row count and a migrated row count for every table.
+7. Run the migration into a staging project before production.
 
-1. Stop the SQLite application.
-2. Back up `data.sqlite`.
-3. Confirm that menu items with missing `is_available` values should default to `true`.
-4. Confirm that POS orders with missing `table_number` values should default to `NULL`.
-5. Convert SQLite booleans `0`/`1` to PostgreSQL `false`/`true`.
-6. Convert SQLite date strings to ISO `timestamptz`, `date`, or `time` values depending on the column.
-7. Use numeric values rather than SQLite floating-point values for money.
-8. Preserve primary-key relationships with explicit ID maps, because newly inserted PostgreSQL IDs may differ.
+### SQLite conversions
 
-Recommended migration order:
+- `0`/`1` booleans become `false`/`true`.
+- SQLite text timestamps should become ISO timestamps or PostgreSQL `date`/`time` columns as appropriate.
+- Prices and totals become `numeric`, not JavaScript floating-point values.
+- SQLite `CURRENT_TIMESTAMP` values become `timestamptz`.
+- `NULL` should remain `NULL`, except explicit application defaults.
+- Menu `category` missing from older databases becomes `ULAM PA!`.
+- POS `table_number` missing from older databases becomes `NULL`.
+- POS transaction payment details should be persisted when the route is updated.
+- `schema_migrations` entries and sample/demo seed rows must not be migrated unless required.
+
+### Recommended migration order
 
 ```text
 users
@@ -409,7 +469,9 @@ audit_log
 payroll_records
 ```
 
-For large datasets, import CSV or use a scripted server migration. PostgreSQL identity sequences must be updated after importing explicit IDs:
+Import through a server-side Node script or CSV staging tables. Do not import directly from browser JavaScript. Preserve ID relationships by inserting parents before children and using ID maps rather than assuming PostgreSQL identities match SQLite IDs.
+
+After explicit-ID imports, update every identity sequence:
 
 ```sql
 select setval(
@@ -419,111 +481,64 @@ select setval(
 );
 ```
 
-Repeat with every sequence-bearing table. Supabase's generated identities support `setval` with the sequence returned by `pg_get_serial_sequence`.
+Repeat for every table that uses `generated always as identity`.
 
-## 8. Replace `better-sqlite3` calls
+### Legacy `scrapwise.db`
 
-Supabase methods are asynchronous. Routes that currently use `db.prepare(...).get/all/run` and `db.transaction(...)` must be changed.
+Before migration:
 
-Typical conversion:
+- Merge only real menu and inventory items.
+- Map legacy item IDs to `inventory_items.id`.
+- Keep stock movement history as `stock_movement_type in ('in', 'out')`.
+- Convert legacy `SALE`, `IN`, and `OUT` movements according to the final stock policy.
+- Do not import legacy `orders` or `order_items` if Supabase `transactions` and `transaction_items` contain equivalent production sales.
+- Verify that quantity balances match `SUM`/opening balance calculations.
 
-```js
-// SQLite
-const user = db.prepare("SELECT * FROM users WHERE username = ?").get(username);
+## 8. Replace SQLite route calls
 
-// Supabase
-const { data: user, error } = await supabase
-  .from("users")
-  .select("*")
-  .eq("username", username)
-  .maybeSingle();
-
-if (error) throw error;
-```
-
-Insert and update examples:
-
-```js
-const { data, error } = await supabase
-  .from("inventory_items")
-  .update({ quantity: newQuantity })
-  .eq("id", itemId)
-  .select()
-  .single();
-
-if (error) throw error;
-```
-
-```js
-const { data, error } = await supabase
-  .from("alerts")
-  .insert({
-    alert_type: "low-stock",
-    message: alertMessage,
-    is_read: false,
-  })
-  .select()
-  .single();
-
-if (error) throw error;
-```
-
-## 9. Wrap multi-table writes transactionally
-
-Supabase JavaScript calls should not be relied on to provide one transaction across multiple independent `.insert()` and `.update()` calls. Create PostgreSQL functions for operations that require atomicity and call them with `rpc()`.
-
-Useful functions to add first:
-
-1. `hold_pos_order(...)`
-2. `complete_pos_checkout(...)`
-3. `cancel_pos_order(...)`
-4. `record_waste_reading(...)`
-5. `approve_payroll(...)`
-6. `create_stock_movement(...)`
-
-Example RPC call from Express:
-
-```js
-const { data, error } = await supabase.rpc("record_waste_reading", {
-  p_device_id: deviceId,
-  p_weight: weight,
-  p_recorded_at: receivedAt,
-});
-
-if (error) throw error;
-```
-
-At minimum, the initial conversion should use RPC functions for POS checkout, held-order checkout/cancellation, waste readings, voided transactions, and stock movements because those operations currently update multiple tables or inventory values.
-
-## 10. Update route modules
-
-Replace the SQLite import in these files:
+The SQLite imports must be removed from these modules:
 
 ```text
+models/database.js
 routes/auth.js
+routes/attendance.js
 routes/admin.js
 routes/pos.js
 routes/kitchen.js
-models/database.js
+routes/inventory.js
+index.js
 ```
 
-Remove:
+Replace:
 
 ```js
 const db = require("../models/database");
 ```
 
-Replace it with:
+with:
 
 ```js
 const supabase = require("../models/supabase");
 ```
 
-Then convert each synchronous route handler to `async` and wait for every Supabase query. Add consistent error handling such as:
+Some modules need to be deleted or folded into the primary admin/inventory routes:
+
+- `db.js`
+- `inventory.js`
+- `seed.js`
+- `routes/inventory.js`
+- `public/admin/inventory.html` and `inventory.js`
+- `public/kitchen/inventory.html` and `inventory.js`
+
+Use the same inventory implementation everywhere instead of maintaining both systems.
+
+Every route handler that calls SQLite synchronously must become `async` and await its Supabase operations:
 
 ```js
 router.post("/example", async (req, res) => {
-  const { data, error } = await supabase.from("settings").select("key, value");
+  const { data, error } = await supabase
+    .from("settings")
+    .select("key, value");
 
   if (error) {
     console.error("Supabase settings error:", error);
@@ -534,30 +549,161 @@ router.post("/example", async (req, res) => {
 });
 ```
 
-Do not expose raw PostgreSQL or Supabase error objects to users.
+Never send raw PostgreSQL, bcrypt, or Supabase errors to users.
 
-## 11. Deployment checklist
+## 9. Use RPC functions for atomic operations
 
-- Remove `better-sqlite3` when no SQLite route remains:
+Supabase `.insert()` and `.update()` calls do not make a transaction across separate requests. Move operations that touch multiple tables or inventory quantities into PostgreSQL functions and call them from Express with `rpc()`.
+
+Create RPC functions for at least:
+
+1. `hold_pos_order`
+2. `complete_pos_checkout`
+3. `complete_held_order_checkout`
+4. `cancel_pos_order`
+5. `record_waste_reading`
+6. `record_stock_movement`
+7. `void_transaction`
+8. `approve_payroll`
+9. `unlock_payroll_cycle`
+10. `update_processing_status`
+
+Each function must:
+
+- Lock and re-read affected inventory or order rows.
+- Validate quantities and status transitions.
+- Update all rows in one transaction.
+- Insert audit records when the operation is audited.
+- Return the created or updated record for the Express response.
+- Raise a clear SQL exception for insufficient stock or invalid state.
+
+Express RPC example:
+
+```js
+const { data, error } = await supabase.rpc("record_waste_reading", {
+  p_device_id: deviceId,
+  p_weight: weight,
+  p_recorded_at: receivedAt,
+  p_recorded_by: req.session.user?.id ?? null,
+});
+
+if (error) {
+  console.error("Waste RPC error:", error);
+  return res.status(500).json({ error: "Unable to record waste reading." });
+}
+```
+
+For POS checkout, ensure the RPC persists:
+
+- subtotal
+- discount percentage and name
+- discount amount
+- service-charge percentage
+- service-charge amount
+- final total
+- payment method
+- order type
+- table number
+- transaction lines
+- held-order status and paid transaction link
+
+## 10. Convert route behavior
+
+Test the following routes against Supabase:
+
+### Authentication
+
+- `POST /api/login`
+- `POST /api/register`
+- `POST /api/change-password`
+- `POST /api/logout`
+
+### Attendance
+
+- `GET /api/attendance/status`
+- `POST /api/attendance/clock`
+- All `/admin/api/attendance` routes
+
+### POS
+
+- `GET /pos/api/menu`
+- `GET /pos/api/orders`
+- `POST /pos/api/orders`
+- `POST /pos/api/orders/:id/cancel`
+- `POST /pos/api/orders/:id/checkout`
+- `POST /pos/api/checkout`
+- Legacy `/api/pos/menu` and `/api/pos/order` routes if POS inventory remains reachable
+
+### Admin
+
+- Employees, payroll, users, settings, reports, transactions, waste, alerts, and inventory
+- Payslip HTML response
+- All audit-log writes
+
+### Kitchen
+
+- Dashboard and alerts
+- Stock movements
+- Waste loading
+- Processing status
+- Inventory reads and low-stock checks
+
+## 11. Remove SQLite safely
+
+Only after full staging verification:
 
 ```powershell
 npm uninstall better-sqlite3
 ```
 
-- Add Supabase environment variables to the production host.
+Remove or stop loading:
+
+- `models/database.js`
+- `db.js`
+- `inventory.js`
+- `seed.js`
+- `routes/inventory.js`
+- `scrapwise.db`
+- SQLite WAL/SHM files
+
+Keep `data.sqlite` until a final backup and rollback period is complete.
+
+Update `.gitignore` to include:
+
+```gitignore
+node_modules/
+.env
+*.sqlite
+*.sqlite-*
+*.db
+*.db-shm
+*.db-wal
+.venv/
+```
+
+Back up and remove database files from Git history if they were previously committed. Do not commit Supabase keys or passwords.
+
+## 12. Deployment checklist
+
+- Add Supabase variables to the production host.
 - Set `NODE_ENV=production`.
-- Replace the fallback session secret in `index.js`; it must never use a known default.
-- Use HTTPS in production.
-- Enable Supabase database backups/PITR where available and appropriate.
-- Rotate the sample IoT API key and all demo credentials.
-- Verify RLS is enabled on every public table.
-- Verify that only the Express server process can access the service-role key.
-- Test login, registration approval, password change, POS checkout, held orders, kitchen stock movements, attendance, payroll, alerts, settings, and waste readings.
-- Compare Supabase migrated row counts with SQLite row counts before removing SQLite.
+- Set a strong `SESSION_SECRET`.
+- Add trusted `GMAIL_*` and `RESTAURANT_EMAIL` variables if mail alerts are enabled.
+- Use HTTPS.
+- Enable RLS and run the schema in the production project.
+- Do not expose the service-role key.
+- Configure database backups and point-in-time recovery.
+- Rotate sample and demo IoT API keys.
+- Rotate the seeded admin password.
+- Verify all identity sequences.
+- Verify row counts and foreign-key integrity.
+- Run the entire test suite and targeted POS/waste/payroll tests.
+- Test the application with each role.
+- Keep an SQLite backup until the rollback window expires.
 
-## 12. Verification queries
+## 13. Verification
 
-Run these in Supabase to confirm the migration:
+Compare source and target counts:
 
 ```sql
 select count(*) from public.users;
@@ -578,18 +724,48 @@ select count(*) from public.audit_log;
 select count(*) from public.payroll_records;
 ```
 
-Find broken relationships:
+Check for orphaned relationships:
 
 ```sql
-select * from public.attendance a
+select a.*
+from public.attendance a
 left join public.employees e on e.id = a.employee_id
 where e.id is null;
 
-select * from public.transaction_items ti
+select ti.*
+from public.transaction_items ti
 left join public.transactions t on t.id = ti.transaction_id
 where t.id is null;
 
-select * from public.pos_order_items oi
+select oi.*
+from public.pos_order_items oi
 left join public.pos_orders o on o.id = oi.order_id
 where o.id is null;
+
+select sm.*
+from public.stock_movements sm
+left join public.inventory_items i on i.id = sm.item_id
+where i.id is null;
 ```
+
+Check stock balances and reconciliation:
+
+```sql
+select
+  i.id,
+  i.name,
+  i.quantity,
+  i.reorder_level,
+  coalesce(sum(
+    case
+      when sm.movement_type = 'in' then sm.quantity
+      else -sm.quantity
+    end
+  ), 0) as movement_balance
+from public.inventory_items i
+left join public.stock_movements sm on sm.item_id = i.id
+group by i.id, i.name, i.quantity, i.reorder_level
+order by i.name;
+```
+
+The migration is complete only when counts, relationships, stock balances, authentication, role access, POS totals, waste alerts, payroll calculations, reports, and receipt totals are verified against the SQLite baseline.
